@@ -24,11 +24,9 @@
     await context.I18n.changeLocale(code);
     locale = context.State.locale;
     revision++;
-    username = ''; password = ''; remember = false;
   }
   function toggleTheme() {
     context.Theme.toggle(); dark = context.Theme.isDark();
-    username = ''; password = ''; remember = false;
   }
   function closePicker(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;

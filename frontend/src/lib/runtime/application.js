@@ -360,6 +360,43 @@ export function startApplication() {
       };
     },
 
+    buildTooltipOptions(tc, callbacks = {}, extra = {}) {
+      const mergedCallbacks = {
+        labelColor(ctx) {
+          const ds = ctx.dataset || {};
+          const rawBg = Array.isArray(ds.backgroundColor) ? ds.backgroundColor[ctx.dataIndex] : ds.backgroundColor;
+          const rawBorder = Array.isArray(ds.borderColor) ? ds.borderColor[ctx.dataIndex] : ds.borderColor;
+          const color = (rawBorder && rawBorder !== 'transparent')
+            ? rawBorder
+            : (rawBg && rawBg !== 'transparent' ? rawBg : tc.primary);
+          return {
+            borderColor: color,
+            backgroundColor: color,
+            borderWidth: 0,
+            borderRadius: 4,
+          };
+        },
+        ...callbacks,
+      };
+      return {
+        backgroundColor: tc.tooltipBg,
+        titleColor: tc.tooltipTitle,
+        bodyColor: tc.tooltipText,
+        borderColor: tc.tooltipBorder,
+        borderWidth: 1,
+        cornerRadius: 8,
+        padding: 10,
+        titleMarginBottom: 6,
+        bodySpacing: 5,
+        boxWidth: 8,
+        boxHeight: 8,
+        boxPadding: 6,
+        usePointStyle: true,
+        callbacks: mergedCallbacks,
+        ...extra,
+      };
+    },
+
     formatCompactHours(val) {
       const v = Number(val);
       if (!Number.isFinite(v) || v === 0) return '0h';
@@ -399,15 +436,7 @@ export function startApplication() {
           maintainAspectRatio: false,
           plugins: {
             legend: { display: false },
-            tooltip: {
-              backgroundColor: tc.tooltipBg,
-              titleColor: tc.tooltipTitle,
-              bodyColor: tc.tooltipText,
-              borderColor: tc.tooltipBorder,
-              borderWidth: 1,
-              padding: 10,
-              displayColors: false,
-            },
+            tooltip: this.buildTooltipOptions(tc, {}, { displayColors: false }),
           },
           scales: {
             x: {
@@ -463,17 +492,9 @@ export function startApplication() {
                 usePointStyle: true,
               },
             },
-            tooltip: {
-              backgroundColor: tc.tooltipBg,
-              titleColor: tc.tooltipTitle,
-              bodyColor: tc.tooltipText,
-              borderColor: tc.tooltipBorder,
-              borderWidth: 1,
-              padding: 10,
-              callbacks: options.tooltipCallbacks || (options.isHours ? {
-                label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
-              } : {}),
-            },
+            tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || (options.isHours ? {
+              label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
+            } : {})),
           },
           scales: {
             x: {
@@ -524,15 +545,7 @@ export function startApplication() {
           } : undefined,
           plugins: {
             legend: { display: false },
-            tooltip: {
-              backgroundColor: tc.tooltipBg,
-              titleColor: tc.tooltipTitle,
-              bodyColor: tc.tooltipText,
-              borderColor: tc.tooltipBorder,
-              borderWidth: 1,
-              padding: 8,
-              callbacks: options.tooltipCallbacks || {},
-            },
+            tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || {}, { padding: 8 }),
           },
           scales: {
             x: {
@@ -581,15 +594,7 @@ export function startApplication() {
           } : undefined,
           plugins: {
             legend: { display: false },
-            tooltip: {
-              backgroundColor: tc.tooltipBg,
-              titleColor: tc.tooltipTitle,
-              bodyColor: tc.tooltipText,
-              borderColor: tc.tooltipBorder,
-              borderWidth: 1,
-              padding: 8,
-              callbacks: options.tooltipCallbacks || {},
-            },
+            tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || {}, { padding: 8 }),
           },
           scales: {
             x: {
@@ -646,22 +651,14 @@ export function startApplication() {
                 usePointStyle: true,
               },
             },
-            tooltip: {
-              backgroundColor: tc.tooltipBg,
-              titleColor: tc.tooltipTitle,
-              bodyColor: tc.tooltipText,
-              borderColor: tc.tooltipBorder,
-              borderWidth: 1,
-              padding: 10,
-              callbacks: options.tooltipCallbacks || {
-                label: (ctx) => {
-                  const val = ctx.parsed;
-                  const total = ctx.dataset.data.reduce((a, b) => a + Number(b || 0), 0);
-                  const pct = total > 0 ? Math.round((val / total) * 100) : 0;
-                  return ` ${ctx.label}: ${options.isHours ? ChartHelper.formatCompactHours(val) : val} (${pct}%)`;
-                },
+            tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || {
+              label: (ctx) => {
+                const val = ctx.parsed;
+                const total = ctx.dataset.data.reduce((a, b) => a + Number(b || 0), 0);
+                const pct = total > 0 ? Math.round((val / total) * 100) : 0;
+                return `${ctx.label}: ${options.isHours ? ChartHelper.formatCompactHours(val) : val} (${pct}%)`;
               },
-            },
+            }),
           },
         },
       });
@@ -699,14 +696,7 @@ export function startApplication() {
               align: 'end',
               labels: { color: tc.text, font: { size: 11 }, boxWidth: 10, usePointStyle: true },
             },
-            tooltip: {
-              backgroundColor: tc.tooltipBg,
-              titleColor: tc.tooltipTitle,
-              bodyColor: tc.tooltipText,
-              borderColor: tc.tooltipBorder,
-              borderWidth: 1,
-              padding: 8,
-            },
+            tooltip: this.buildTooltipOptions(tc, {}, { padding: 8 }),
           },
           scales: {
             x: {
@@ -756,17 +746,9 @@ export function startApplication() {
           } : undefined,
           plugins: {
             legend: { display: false },
-            tooltip: {
-              backgroundColor: tc.tooltipBg,
-              titleColor: tc.tooltipTitle,
-              bodyColor: tc.tooltipText,
-              borderColor: tc.tooltipBorder,
-              borderWidth: 1,
-              padding: 8,
-              callbacks: options.tooltipCallbacks || (options.isHours ? {
-                label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
-              } : {}),
-            },
+            tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || (options.isHours ? {
+              label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
+            } : {}), { padding: 8 }),
           },
           scales: {
             x: {
@@ -821,17 +803,9 @@ export function startApplication() {
               align: 'end',
               labels: { color: tc.text, font: { size: 11 }, boxWidth: 10, usePointStyle: true },
             },
-            tooltip: {
-              backgroundColor: tc.tooltipBg,
-              titleColor: tc.tooltipTitle,
-              bodyColor: tc.tooltipText,
-              borderColor: tc.tooltipBorder,
-              borderWidth: 1,
-              padding: 8,
-              callbacks: options.tooltipCallbacks || (options.isHours ? {
-                label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
-              } : {}),
-            },
+            tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || (options.isHours ? {
+              label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
+            } : {}), { padding: 8 }),
           },
           scales: {
             x: {
