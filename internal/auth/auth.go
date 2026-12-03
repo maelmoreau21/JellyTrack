@@ -122,7 +122,7 @@ func (m *Manager) oidcStart(w http.ResponseWriter, r *http.Request) {
 		}
 		flow += "." + base64.RawURLEncoding.EncodeToString([]byte(server))
 	}
-	http.SetCookie(w, &http.Cookie{Name: oidcFlowCookie, Value: flow, Path: "/api/auth", MaxAge: 600, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: oidcFlowCookie, Value: flow, Path: "/api/auth", MaxAge: 600, HttpOnly: true, Secure: m.cookieSecure(r), SameSite: http.SameSiteLaxMode})
 	query := oauth2.SetAuthURLParam("nonce", nonce)
 	http.Redirect(w, r, oauth.AuthCodeURL(state, query, oauth2.S256ChallengeOption(verifier)), http.StatusFound)
 }
@@ -176,7 +176,7 @@ func extractGroupsFromClaims(rawClaims map[string]any) []string {
 
 func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	clearFlow := func() {
-		http.SetCookie(w, &http.Cookie{Name: oidcFlowCookie, Value: "", Path: "/api/auth", MaxAge: -1, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
+		http.SetCookie(w, &http.Cookie{Name: oidcFlowCookie, Value: "", Path: "/api/auth", MaxAge: -1, HttpOnly: true, Secure: m.cookieSecure(r), SameSite: http.SameSiteLaxMode})
 	}
 	cfg := m.resolveOIDC(r.Context())
 	if !cfg.enabled || m.secret == "" {
@@ -502,8 +502,38 @@ func (m *Manager) createSessionIdentity(w http.ResponseWriter, r *http.Request, 
 	if _, err := m.db.ExecContext(r.Context(), database.Bind(`INSERT INTO "AuthSession" ("id","username","role","expiresAt","createdAt","identity") VALUES (?,?,?,?,?,?)`, m.driver), id, principal.Username, principal.Role, expires.Format(time.RFC3339Nano), nowStr, string(identity)); err != nil {
 		return "", err
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: m.sign(id, expires.Unix()), Path: "/", Expires: expires, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    m.sign(id, expires.Unix()),
+		Path:     "/",
+		Expires:  expires,
+		MaxAge:   int(duration.Seconds()),
+		HttpOnly: true,
+		Secure:   m.cookieSecure(r),
+		SameSite: http.SameSiteLaxMode,
+	})
 	return m.csrf(id), nil
+}
+
+func (m *Manager) cookieSecure(r *http.Request) bool {
+	if raw := strings.TrimSpace(os.Getenv("COOKIE_SECURE")); raw != "" {
+		return strings.EqualFold(raw, "true") || raw == "1"
+	}
+	if r != nil {
+		if r.TLS != nil {
+			return true
+		}
+		if requestip.TrustedPeer(r.RemoteAddr) {
+			proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
+			if idx := strings.Index(proto, ","); idx != -1 {
+				proto = strings.TrimSpace(proto[:idx])
+			}
+			if strings.EqualFold(proto, "https") {
+				return true
+			}
+		}
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(os.Getenv("JELLYTRACK_URL"))), "https://")
 }
 
 func randomValue(n int) (string, error) {
@@ -1015,7 +1045,7 @@ func (m *Manager) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = m.db.ExecContext(r.Context(), database.Bind(`DELETE FROM "AuthSession" WHERE "id"=?`, m.driver), p.sessionID)
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", Expires: time.Unix(0, 0), MaxAge: -1, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", Expires: time.Unix(0, 0), MaxAge: -1, HttpOnly: true, Secure: m.cookieSecure(r), SameSite: http.SameSiteLaxMode})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

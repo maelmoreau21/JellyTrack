@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/maelmoreau21/jellytrack/internal/auth"
 	"github.com/maelmoreau21/jellytrack/internal/database"
@@ -16,11 +18,15 @@ func TestMultiServerAPIIdentityFiltersAndPresentation(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
 			db := testdb.Open(t, driver)
+			now := time.Now().UTC()
+			start := now.Add(-2 * time.Hour).Format(time.RFC3339)
+			endA := now.Add(-100 * time.Minute).Format(time.RFC3339)
+			endB := now.Add(-80 * time.Minute).Format(time.RFC3339)
 			for _, q := range []string{
 				`INSERT INTO "Server"("id","jellyfinServerId","name","url") VALUES('a','ja','A','http://a'),('b','jb','B','http://b')`,
 				`INSERT INTO "User"("id","serverId","jellyfinUserId","username") VALUES('ua','a','same-user','Alice'),('ub','b','same-user','Alice')`,
 				`INSERT INTO "Media"("id","serverId","jellyfinMediaId","title","type","providerIds") VALUES('ma','a','same-media','Film','Movie','{"Imdb":"tt1"}'),('mb','b','same-media','Film','Movie','{"Imdb":"tt2"}')`,
-				`INSERT INTO "PlaybackHistory"("id","serverId","userId","mediaId","playMethod","durationWatched","startedAt","endedAt") VALUES('pa','a','ua','ma','DirectPlay',1200,'2026-10-11T10:00:00Z','2026-10-11T10:20:00Z'),('pb','b','ub','mb','DirectPlay',2400,'2026-10-11T10:00:00Z','2026-10-11T10:40:00Z')`,
+				fmt.Sprintf(`INSERT INTO "PlaybackHistory"("id","serverId","userId","mediaId","playMethod","durationWatched","startedAt","endedAt") VALUES('pa','a','ua','ma','DirectPlay',1200,'%s','%s'),('pb','b','ub','mb','DirectPlay',2400,'%s','%s')`, start, endA, start, endB),
 				`INSERT INTO "ActiveStream"("id","serverId","sessionId","userId","mediaId","playMethod") VALUES('sa','a','same-session','ua','ma','DirectPlay'),('sb','b','same-session','ub','mb','DirectPlay')`,
 			} {
 				if _, err := db.Exec(q); err != nil {

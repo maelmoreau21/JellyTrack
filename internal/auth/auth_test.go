@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -52,8 +53,18 @@ func TestLoginAndCSRFProtectedLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteLaxMode {
+	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].Secure || cookies[0].SameSite != http.SameSiteLaxMode || cookies[0].MaxAge != 24*3600 {
 		t.Fatalf("cookie attributes: %#v", cookies)
+	}
+	httpsReq := httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader(body))
+	httpsReq.TLS = &tls.ConnectionState{}
+	httpsReq.Host = "jellytrack.example.com"
+	httpsReq.Header.Set("Origin", "https://jellytrack.example.com")
+	httpsW := httptest.NewRecorder()
+	m.login(httpsW, httpsReq)
+	httpsCookies := httpsW.Result().Cookies()
+	if len(httpsCookies) != 1 || !httpsCookies[0].Secure {
+		t.Fatalf("expected Secure cookie over HTTPS, got %#v", httpsCookies)
 	}
 	logout := httptest.NewRequest("POST", "/api/auth/logout", nil)
 	logout.Host = req.Host
@@ -66,6 +77,34 @@ func TestLoginAndCSRFProtectedLogout(t *testing.T) {
 		t.Fatalf("logout status %d: %s", out.Code, out.Body.String())
 	}
 }
+func TestRememberMeSetsThirtyDayPersistentCookie(t *testing.T) {
+	m, _ := testManager(t)
+	body, _ := json.Marshal(map[string]any{"username": "admin", "password": "A-strong-passphrase-2026!", "rememberMe": true})
+	req := httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader(body))
+	req.Host = "localhost:3000"
+	req.Header.Set("Origin", "http://localhost:3000")
+	w := httptest.NewRecorder()
+	m.login(w, req)
+	if w.Code != 200 {
+		t.Fatalf("login status %d: %s", w.Code, w.Body.String())
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected 1 cookie, got %d", len(cookies))
+	}
+	if cookies[0].MaxAge != 30*24*3600 {
+		t.Fatalf("expected 30d MaxAge=%d, got %d", 30*24*3600, cookies[0].MaxAge)
+	}
+	if time.Until(cookies[0].Expires) < 29*24*time.Hour {
+		t.Fatalf("expected ~30d Expires, got %v", cookies[0].Expires)
+	}
+	checkReq := httptest.NewRequest("GET", "/api/auth/me", nil)
+	checkReq.AddCookie(cookies[0])
+	if _, ok := m.authenticate(checkReq); !ok {
+		t.Fatal("expected rememberMe session to authenticate")
+	}
+}
+
 func TestWeakAdminPasswordDisablesLocalLogin(t *testing.T) {
 	t.Setenv("JELLYTRACK_SECRET", "0123456789abcdef0123456789abcdef")
 	t.Setenv("JELLYTRACK_LOCAL_ADMIN_USER", "admin")
