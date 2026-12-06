@@ -70,7 +70,7 @@ function seed(script, ...args) { execFileSync(process.env.PYTHON || 'python', ['
     const live = adminPage.waitForResponse(response => response.url().includes('/api/dashboard/live'));
     await adminPage.goto('/'); check('administrator dashboard uses authenticated SSE', (await live).status() === 200);
     const encrypted = await admin.request.post('/api/backup/export/full', { headers: { Origin: base, 'X-CSRF-Token': identity.csrfToken } });
-    const archive = await encrypted.body(); check('complete API export is encrypted', encrypted.ok() && archive.subarray(0, 20).toString() === 'JELLYTRACK-BACKUP-1\n' && !archive.includes(Buffer.from('fixture-key')));
+    const archive = await encrypted.body(); check('complete API export is encrypted', encrypted.ok() && archive.subarray(0, 20).toString() === 'JELLYTRACK-BACKUP-2\n' && !archive.includes(Buffer.from('fixture-key')));
     adminPage.on('dialog', dialog => dialog.accept());
     await adminPage.goto('/settings/dataBackups'); await adminPage.locator('form[data-form=import] input[type=file]').setInputFiles({ name: 'restore.jtb', mimeType: 'application/octet-stream', buffer: archive });
     const restored = adminPage.waitForResponse(response => response.url().endsWith('/api/backup/import'));
