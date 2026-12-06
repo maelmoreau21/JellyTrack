@@ -810,7 +810,7 @@ func TriggerAutoBackup(ctx context.Context, db *sql.DB, driver, backupDir, mode 
 	dateStr := now.Format("2006-01-02")
 	timeStr := now.Format("15-04-05")
 	extension := "zip"
-	if bytes.HasPrefix(zipData, encryptedMagic) {
+	if IsEncryptedBackup(zipData) {
 		extension = "jtb"
 	}
 	fileName := fmt.Sprintf("%s%s_%s.%s", prefix, dateStr, timeStr, extension)

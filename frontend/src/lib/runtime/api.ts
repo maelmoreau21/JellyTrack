@@ -3,44 +3,52 @@ export interface ApiState {
   user: { csrfToken?: string } | null;
   pageController?: AbortController | null;
 }
-export type ApiRequestOptions = Omit<RequestInit, 'body'> & { body?: BodyInit | Record<string, unknown> | unknown[] | null };
+export type ApiRequestOptions = Omit<RequestInit, 'body'> & { body?: BodyInit | Record<string, unknown> | unknown[] | null; timeoutMs?: number };
+// Reads must answer quickly. Mutations (imports, backups, repairs) get a longer
+// bound; the Go server already caps a request at its 30 s write timeout.
+const GET_TIMEOUT_MS = 30000;
+const MUTATION_TIMEOUT_MS = 120000;
 export function createAPI(state: ApiState, updateUserUI: () => unknown, navigate: (path: string) => unknown) {
-  return {
-    async request(url: string, options: ApiRequestOptions = {}): Promise<Response> {
-      const method = (options.method || 'GET').toUpperCase();
-      const headers = new Headers(options.headers);
-      let body = options.body;
-      if (body && typeof body === 'object' && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body) && !(body instanceof URLSearchParams) && !(body instanceof ReadableStream)) {
-        headers.set('Content-Type', 'application/json');
-        body = JSON.stringify(body);
-      }
-      if (state.user?.csrfToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) headers.set('X-CSRF-Token', state.user.csrfToken);
-      const opts: RequestInit = { ...options, headers, body: body as BodyInit | null | undefined };
-      if (!opts.signal && method === 'GET' && state.pageController) opts.signal = state.pageController.signal;
-      let response: Response;
-      if (method === 'GET') {
-        const sourceSignal = opts.signal;
-        const controller = new AbortController();
-        let timedOut = false;
-        const abort = () => controller.abort(sourceSignal?.reason);
-        if (sourceSignal?.aborted) abort();
-        else sourceSignal?.addEventListener('abort', abort, { once: true });
-        opts.signal = controller.signal;
-        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 30000);
-        try { response = await fetch(url, opts); }
-        catch (error) {
-          if (timedOut && !sourceSignal?.aborted) throw new Error(state.locale === 'fr' ? 'Le serveur ne répond pas. Réessayez dans quelques instants.' : 'The server did not respond. Please try again shortly.');
-          throw error;
-        } finally { clearTimeout(timer); sourceSignal?.removeEventListener('abort', abort); }
-      } else response = await fetch(url, opts);
+  // The timer stays armed until `consume` finishes, so a stalled JSON body is
+  // bounded too, not only the response headers.
+  async function exchange<T>(url: string, options: ApiRequestOptions, consume: (response: Response) => Promise<T>): Promise<T> {
+    const { timeoutMs: requestedTimeout, ...rest } = options;
+    const method = (rest.method || 'GET').toUpperCase();
+    const headers = new Headers(rest.headers);
+    let body = rest.body;
+    if (body && typeof body === 'object' && !(body instanceof FormData) && !(body instanceof Blob) && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body) && !(body instanceof URLSearchParams) && !(body instanceof ReadableStream)) {
+      headers.set('Content-Type', 'application/json');
+      body = JSON.stringify(body);
+    }
+    if (state.user?.csrfToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) headers.set('X-CSRF-Token', state.user.csrfToken);
+    const opts: RequestInit = { ...rest, headers, body: body as BodyInit | null | undefined };
+    if (!opts.signal && method === 'GET' && state.pageController) opts.signal = state.pageController.signal;
+    const timeoutMs = requestedTimeout ?? (method === 'GET' ? GET_TIMEOUT_MS : MUTATION_TIMEOUT_MS);
+    const sourceSignal = opts.signal;
+    const controller = new AbortController();
+    let timedOut = false;
+    const abort = () => controller.abort(sourceSignal?.reason);
+    if (sourceSignal?.aborted) abort();
+    else sourceSignal?.addEventListener('abort', abort, { once: true });
+    opts.signal = controller.signal;
+    const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : undefined;
+    try {
+      const response = await fetch(url, opts);
       if (response.status === 401 && !url.includes('/api/auth/me') && !url.includes('/api/auth/login')) {
         state.user = null;
         updateUserUI();
         navigate('/login');
         throw new Error('Session expirée');
       }
-      return response;
-    },
+      return await consume(response);
+    } catch (error) {
+      if (timedOut && !sourceSignal?.aborted) throw new Error(state.locale === 'fr' ? 'Le serveur ne répond pas. Réessayez dans quelques instants.' : 'The server did not respond. Please try again shortly.');
+      throw error;
+    } finally { clearTimeout(timer); sourceSignal?.removeEventListener('abort', abort); }
+  }
+  return {
+    // Raw responses: the bound covers the headers; callers read the body.
+    request(url: string, options: ApiRequestOptions = {}): Promise<Response> { return exchange(url, options, async (response) => response); },
     async readJSON<T = unknown>(response: Response): Promise<T> {
       if (!response.ok) {
         const error = await response.json().catch(() => ({})) as { error?: string };
@@ -48,9 +56,9 @@ export function createAPI(state: ApiState, updateUserUI: () => unknown, navigate
       }
       return response.json() as Promise<T>;
     },
-    async getJSON<T = unknown>(url: string, options: { signal?: AbortSignal } = {}): Promise<T> { return this.readJSON<T>(await this.request(url, options)); },
-    async postJSON<T = unknown>(url: string, body: ApiRequestOptions['body']): Promise<T> { return this.readJSON<T>(await this.request(url, { method: 'POST', body })); },
-    async patchJSON<T = unknown>(url: string, body: ApiRequestOptions['body']): Promise<T> { return this.readJSON<T>(await this.request(url, { method: 'PATCH', body })); },
-    async delete<T = unknown>(url: string): Promise<T> { return this.readJSON<T>(await this.request(url, { method: 'DELETE' })); }
+    getJSON<T = unknown>(url: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> { return exchange(url, options, (response) => this.readJSON<T>(response)); },
+    postJSON<T = unknown>(url: string, body: ApiRequestOptions['body']): Promise<T> { return exchange(url, { method: 'POST', body }, (response) => this.readJSON<T>(response)); },
+    patchJSON<T = unknown>(url: string, body: ApiRequestOptions['body']): Promise<T> { return exchange(url, { method: 'PATCH', body }, (response) => this.readJSON<T>(response)); },
+    delete<T = unknown>(url: string): Promise<T> { return exchange(url, { method: 'DELETE' }, (response) => this.readJSON<T>(response)); }
   };
 }

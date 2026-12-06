@@ -1,11 +1,11 @@
 # Compile the complete frontend; Node is only a build dependency.
-FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-build
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS frontend-build
 WORKDIR /src/frontend
 COPY frontend/ ./
 RUN npm ci && npm run check && npm run build
 
 # ── STAGE 1: Build static Go executable ──
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 
 RUN apk add --no-cache ca-certificates tzdata
 
@@ -46,7 +46,7 @@ RUN CGO_ENABLED=1 go test -race ./...
 RUN go vet ./...
 
 # ── STAGE 2: Minimal non-root runner image ──
-FROM alpine:3.24 AS runner
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runner
 
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -g 1000 jellytrack \

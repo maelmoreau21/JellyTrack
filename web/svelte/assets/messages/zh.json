@@ -1347,7 +1347,12 @@
     "schemaVersion": "架构版本",
     "progressCoalesces": "合并进度",
     "precisionProfile": "精度配置",
-    "playbackIntervals": "播放 / 暂停"
+    "playbackIntervals": "播放 / 暂停",
+    "transport": "加密",
+    "transportPostQuantum": "后量子",
+    "transportClassical": "经典（易受攻击）",
+    "transportProxy": "经代理的 HTTPS",
+    "transportPlaintext": "未加密"
   },
   "securitySettings": {
     "smartThresholdsSaved": "Smart thresholds saved.",

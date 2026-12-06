@@ -4,9 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/base64"
 	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"database/sql"
@@ -123,5 +126,73 @@ func verifyEncryptedBackupRoundtrip(t *testing.T, db *sql.DB, driver string) {
 	target.QueryRow(`SELECT COUNT(*) FROM "Server"`).Scan(&count)
 	if count != 1 {
 		t.Fatal("failed authentication changed target database")
+	}
+}
+
+func testKey(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
+
+func TestBackupKeyRotation(t *testing.T) {
+	plain := []byte("PK zip payload with private-secret")
+	t.Setenv("BACKUP_ENCRYPTION_PREVIOUS_KEYS", "")
+	t.Setenv("BACKUP_ENCRYPTION_KEY", testKey(1))
+	old, err := EncryptBackupBytes(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(old, encryptedMagic) {
+		t.Fatal("new archives must use the v2 format")
+	}
+
+	// Rotate: the old archive needs the retired key, which is now explicit.
+	t.Setenv("BACKUP_ENCRYPTION_KEY", testKey(2))
+	if _, err := DecryptBackupBytes(old); err == nil || !strings.Contains(err.Error(), "unknown key") {
+		t.Fatalf("expected an unknown key error, got %v", err)
+	}
+	t.Setenv("BACKUP_ENCRYPTION_PREVIOUS_KEYS", testKey(9)+", "+testKey(1))
+	got, err := DecryptBackupBytes(old)
+	if err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("retired key must still open old archives: %v", err)
+	}
+
+	// Re-encrypt to the current key, then retire the old key completely.
+	migrated, err := ReencryptBackupBytes(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BACKUP_ENCRYPTION_PREVIOUS_KEYS", "")
+	if got, err := DecryptBackupBytes(migrated); err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("migrated archive must open with the current key only: %v", err)
+	}
+}
+
+func TestLegacyV1BackupStillOpens(t *testing.T) {
+	plain := []byte("legacy archive")
+	t.Setenv("BACKUP_ENCRYPTION_KEY", testKey(3))
+	t.Setenv("BACKUP_ENCRYPTION_PREVIOUS_KEYS", testKey(4))
+	// Build a v1 archive exactly as the previous release did, with the retired key.
+	block, _ := aes.NewCipher(bytes.Repeat([]byte{4}, 32))
+	aead, _ := cipher.NewGCM(block)
+	nonce := bytes.Repeat([]byte{7}, aead.NonceSize())
+	v1 := aead.Seal(append(append([]byte{}, legacyMagic...), nonce...), nonce, plain, legacyMagic)
+	got, err := DecryptBackupBytes(v1)
+	if err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("v1 archive must open with any known key: %v", err)
+	}
+	tampered := append([]byte{}, v1...)
+	tampered[len(tampered)-1] ^= 1
+	if _, err := DecryptBackupBytes(tampered); err == nil {
+		t.Fatal("tampered archive must be rejected")
+	}
+}
+
+func TestInvalidPreviousKeyIsReported(t *testing.T) {
+	t.Setenv("BACKUP_ENCRYPTION_KEY", testKey(5))
+	t.Setenv("BACKUP_ENCRYPTION_PREVIOUS_KEYS", "not-base64")
+	encrypted, err := EncryptBackupBytes([]byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecryptBackupBytes(encrypted); err == nil || !strings.Contains(err.Error(), "PREVIOUS_KEYS") {
+		t.Fatalf("a malformed retired key must be reported, got %v", err)
 	}
 }

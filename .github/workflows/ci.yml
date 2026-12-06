@@ -15,9 +15,9 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
@@ -35,7 +35,7 @@ jobs:
       - run: npm run test:accounts
       - run: npm run test:users
       - run: npm run test:settings
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - run: python3 -m pip install Pillow==12.2.0
@@ -61,12 +61,16 @@ jobs:
           retention-days: 30
 
   go-test-and-vet:
-    name: Go Tests & Vet
+    name: Go Tests & Vet (PostgreSQL ${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['18', '19']
 
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:${{ matrix.postgres }}-alpine
         env:
           POSTGRES_USER: qa
           POSTGRES_PASSWORD: qa-local-disposable
@@ -94,9 +98,9 @@ jobs:
       - name: Go Vet
         run: go vet ./...
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Build frontend from its canonical sources
@@ -110,7 +114,7 @@ jobs:
 
       - name: Build Go binaries
         run: |
-          go build -v .
+          go vet ./cmd/jellytrack
           go build -v ./cmd/jellytrack
 
   browser-security:
@@ -122,9 +126,9 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache: true
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Compile the frontend used by the browser security workflow
@@ -169,3 +173,39 @@ jobs:
           context: .
           push: false
           tags: jellytrack:test
+
+  postgres-post-quantum-tls:
+    name: PostgreSQL ${{ matrix.postgres }} post-quantum TLS
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['18', '19']
+    env:
+      JELLYTRACK_TEST_POSTGRES_PQ_URL: postgresql://postgres:qa-local-disposable@127.0.0.1:55433/postgres?sslmode=require
+      JELLYTRACK_TEST_POSTGRES_CLASSICAL_URL: postgresql://postgres:qa-local-disposable@127.0.0.1:55434/postgres?sslmode=require
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - name: Start PostgreSQL 18 with ML-KEM and with classical-only TLS
+        run: |
+          mkdir -p "$RUNNER_TEMP/pgtls"
+          openssl req -new -x509 -days 1 -nodes -subj "/CN=localhost" \
+            -keyout "$RUNNER_TEMP/pgtls/server.key" -out "$RUNNER_TEMP/pgtls/server.crt"
+          chmod 644 "$RUNNER_TEMP/pgtls/server.key"
+          for spec in "pgpq 55433 X25519MLKEM768" "pgclassic 55434 X25519"; do
+            set -- $spec
+            docker run -d --name "$1" -e POSTGRES_PASSWORD=qa-local-disposable \
+              -p "127.0.0.1:$2:5432" -v "$RUNNER_TEMP/pgtls:/tls-src:ro" --entrypoint sh "postgres:${{ matrix.postgres }}-alpine" -c \
+              "cp /tls-src/server.* /var/lib/postgresql/ && chown postgres:postgres /var/lib/postgresql/server.* && chmod 600 /var/lib/postgresql/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/var/lib/postgresql/server.crt -c ssl_key_file=/var/lib/postgresql/server.key -c ssl_min_protocol_version=TLSv1.3 -c ssl_groups=$3"
+          done
+          for i in $(seq 60); do
+            docker exec pgpq pg_isready -U postgres -h 127.0.0.1 && docker exec pgclassic pg_isready -U postgres -h 127.0.0.1 && exit 0
+            sleep 1
+          done
+          docker logs pgpq; docker logs pgclassic; exit 1
+      - name: Strict mode negotiates ML-KEM and refuses the classical server
+        run: go test -count=1 -v -run 'PostQuantum|Classical' ./internal/database/

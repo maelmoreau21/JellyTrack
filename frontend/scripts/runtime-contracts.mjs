@@ -58,6 +58,19 @@ try {
       options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
     });
     await assert.rejects(api.getJSON('/api/slow'), /Le serveur ne répond pas/); checks++;
+
+    // Headers arrive at once but the JSON body stalls: the bound still applies.
+    globalThis.fetch = async (_url, options) => new Response(new ReadableStream({
+      start(stream) { options.signal.addEventListener('abort', () => stream.error(new DOMException('Aborted', 'AbortError')), { once: true }); },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    await assert.rejects(api.getJSON('/api/stalled-body'), /Le serveur ne répond pas/); checks++;
+
+    // Mutations are bounded too, with their own longer delay.
+    globalThis.setTimeout = (callback, delay, ...args) => originalSetTimeout(callback, delay === 120000 ? 0 : delay, ...args);
+    globalThis.fetch = async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    });
+    await assert.rejects(api.postJSON('/api/slow-mutation', { id: 'x' }), /Le serveur ne répond pas/); checks++;
   } finally { globalThis.setTimeout = originalSetTimeout; }
   console.log(`PASS ${checks} runtime API contracts; no network requests`);
 } finally { globalThis.fetch = originalFetch; }

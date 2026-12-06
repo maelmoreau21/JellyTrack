@@ -607,10 +607,12 @@ func (h *Handler) recoveredPluginHealth(w http.ResponseWriter, r *http.Request) 
 	}
 	plugin["jellyfinVersion"] = nil
 	plugin["schemaVersion"] = nil
+	plugin["transport"] = nil
 	reported := map[string]any{"queueDepth": nil, "retries": nil, "lastHttpCode": nil, "coalescedProgressEvents": nil, "note": "Metrics are reported by the plugin when available."}
 	if lastDetails != nil {
 		plugin["jellyfinVersion"] = lastDetails["jellyfinVersion"]
 		plugin["schemaVersion"] = lastDetails["eventSchemaVersion"]
+		plugin["transport"] = lastDetails["transport"]
 		for _, key := range []string{"queueDepth", "retries", "lastHttpCode", "coalescedProgressEvents"} {
 			reported[key] = lastDetails[key]
 		}
