@@ -82,7 +82,7 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: mirror.gcr.io/library/postgres:18-alpine
+    image: mirror.gcr.io/library/postgres:19-alpine
     container_name: JellyTrack_postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-JellyTrack}
