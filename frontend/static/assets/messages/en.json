@@ -1449,7 +1449,12 @@
     "schemaVersion": "Schema",
     "progressCoalesces": "Progress coalesces",
     "precisionProfile": "Profile",
-    "playbackIntervals": "Playing / paused"
+    "playbackIntervals": "Playing / paused",
+    "transport": "Encryption",
+    "transportPostQuantum": "Post-quantum",
+    "transportClassical": "Classical (vulnerable)",
+    "transportProxy": "HTTPS via proxy",
+    "transportPlaintext": "Unencrypted"
   },
   "securitySettings": {
     "smartThresholdsSaved": "Smart thresholds saved.",

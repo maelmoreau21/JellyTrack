@@ -2,9 +2,10 @@ package geoip
 
 import (
 	"net"
+	"net/netip"
 	"strings"
 
-	"github.com/oschwald/maxminddb-golang"
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
 type Resolver struct{ db *maxminddb.Reader }
@@ -82,7 +83,11 @@ func (r *Resolver) Lookup(address string) (country, city, kind string) {
 			Names map[string]string `maxminddb:"names"`
 		} `maxminddb:"city"`
 	}
-	if err := r.db.Lookup(ip, &record); err != nil {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return "", "", "missing"
+	}
+	if err := r.db.Lookup(addr.Unmap()).Decode(&record); err != nil {
 		return "", "", "missing"
 	}
 	country = record.Country.Names["fr"]

@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -41,4 +42,28 @@ func TestServerClientNeverRedirectsCredentialsAndAllowsLAN(t *testing.T) {
 		conn.Close()
 		t.Fatal("metadata connection permitted")
 	}
+}
+
+func TestPlaintextToPublicAddressIsRefused(t *testing.T) {
+	t.Setenv("REQUIRE_TLS_UPSTREAM", "")
+	ctx := context.WithValue(context.Background(), plaintextKey{}, true)
+	// The refusal happens before any dial: no network traffic in this test.
+	if _, err := safeServerDial(ctx, "tcp", "203.0.113.10:8096"); !errors.Is(err, ErrPlaintextUpstream) {
+		t.Fatalf("expected ErrPlaintextUpstream, got %v", err)
+	}
+	req, _ := http.NewRequest("GET", "http://203.0.113.10:8096/System/Info", nil)
+	if _, err := ServerHTTPClient(time.Second).Do(req); !errors.Is(err, ErrPlaintextUpstream) {
+		t.Fatalf("client must refuse plaintext to a public address, got %v", err)
+	}
+}
+
+func TestPlaintextToPrivateAddressStaysAllowed(t *testing.T) {
+	t.Setenv("REQUIRE_TLS_UPSTREAM", "true")
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	resp, err := ServerHTTPClient(time.Second).Get(server.URL)
+	if err != nil {
+		t.Fatalf("loopback http:// must stay allowed: %v", err)
+	}
+	resp.Body.Close()
 }

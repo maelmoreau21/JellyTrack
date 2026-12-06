@@ -172,6 +172,8 @@ docker compose -f docker-compose.postgres-external.yml up -d --build
 
 **Already on PostgreSQL 18?** No PostgreSQL *major-version* upgrade is needed. JellyTrack can still apply its own SQL schema migrations when the application is upgraded; back up the database first.
 
+**PostgreSQL 19** is supported too (the full test suite, including post-quantum TLS, runs against 18 and 19 in CI). Upgrading the server itself is your database's own major-version procedure (`pg_upgrade` or dump/restore).
+
 ### Option C — Bundled PostgreSQL 18
 
 The default Compose file includes its own PostgreSQL 18 container. Set a strong `POSTGRES_PASSWORD` in `.env`, then run:
@@ -181,6 +183,21 @@ docker compose up -d --build
 ```
 
 This configuration persists PostgreSQL data under `/var/lib/postgresql`, following the PostgreSQL 18 image layout. **Do not change the image version or the storage layout of an existing database volume without a backup and an appropriate upgrade procedure.**
+
+#### Upgrading the bundled database to PostgreSQL 19
+
+Changing `postgres:18-alpine` to `postgres:19-alpine` alone does **not** migrate anything: the 19 image keeps its data in `/var/lib/postgresql/19/docker`, so JellyTrack would start on an empty database (your data stays untouched in `/var/lib/postgresql/18/docker`). Dump and restore instead:
+
+```bash
+docker compose stop JellyTrack
+docker compose exec -T postgres pg_dumpall -U JellyTrack > jellytrack-pg18.sql
+# In docker-compose.yml: image: mirror.gcr.io/library/postgres:19-alpine
+docker compose up -d postgres
+docker compose exec -T postgres psql -U JellyTrack -d postgres < jellytrack-pg18.sql
+docker compose up -d JellyTrack
+```
+
+Use your own `POSTGRES_USER` if it is not `JellyTrack`. A "role already exists" message during the restore is expected. Keep `jellytrack-pg18.sql` and the old volume until you have checked your history in JellyTrack.
 
 ### 2. Check startup
 
@@ -232,6 +249,9 @@ See [`.env.example`](.env.example) for the complete list and current defaults.
 | `JELLYTRACK_LOCAL_ADMIN_USER`, `JELLYTRACK_LOCAL_ADMIN_PASSWORD` | Optional local administrator account. |
 | `PORT`, `APP_PORT`, `TZ` | Application port, published port and timezone. |
 | `PUID`, `PGID` | Container user/group override in Compose. Ensure persistent volumes are writable by that identity. |
+| `PQ_STRICT` | `true` (default): every TLS peer must negotiate post-quantum ML-KEM key exchange. See [docs/POST_QUANTUM.md](docs/POST_QUANTUM.md). |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | Optional native HTTPS (TLS 1.3, X25519MLKEM768). Leave empty behind a reverse proxy. |
+| `REQUIRE_TLS_UPSTREAM` | `true` (default): refuse `http://` Jellyfin URLs that resolve to a public address. |
 
 If using OIDC, configure the provider's issuer URL, client, scopes and groups, and register the callback URL:
 

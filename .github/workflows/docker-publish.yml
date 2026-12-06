@@ -29,6 +29,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Keyless cosign signature: the OIDC identity of this workflow signs.
+      id-token: write
 
     steps:
       # 1. Checkout du code source
@@ -67,6 +69,7 @@ jobs:
 
       # 6. Build & Push — Multi-arch (amd64 pour PC/serveurs + arm64 pour Raspberry Pi)
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -79,7 +82,35 @@ jobs:
           # Désactive les attestations de provenance qui cassent le manifest multi-arch sur GHCR
           provenance: false
 
-      # 7. Rendre le package GHCR public automatiquement après le push
+      # 7. SBOM + signature + attestation, attachées au digest (pas aux tags).
+      #    Stockées à côté de l'image : l'index multi-arch reste intact.
+      - name: Install cosign
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Image reference by digest (registry names are lowercase)
+        if: github.event_name != 'pull_request'
+        id: ref
+        run: echo "image=${REGISTRY}/${IMAGE_NAME,,}@${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SBOM (SPDX)
+        if: github.event_name != 'pull_request'
+        uses: anchore/sbom-action@v0.24.4
+        with:
+          image: ${{ steps.ref.outputs.image }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: true
+
+      - name: Sign image and attest SBOM
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.ref.outputs.image }}
+        run: |
+          cosign sign --yes "${IMAGE}"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${IMAGE}"
+
+      # 8. Rendre le package GHCR public automatiquement après le push
       - name: Make GHCR package public
         if: github.ref == 'refs/heads/main'
         env:

@@ -1347,7 +1347,12 @@
     "schemaVersion": "Shema",
     "progressCoalesces": "Obedinennye progressy",
     "precisionProfile": "Profil",
-    "playbackIntervals": "Vosproizvedenie / pauza"
+    "playbackIntervals": "Vosproizvedenie / pauza",
+    "transport": "Шифрование",
+    "transportPostQuantum": "Постквантовое",
+    "transportClassical": "Классическое (уязвимо)",
+    "transportProxy": "HTTPS через прокси",
+    "transportPlaintext": "Без шифрования"
   },
   "securitySettings": {
     "smartThresholdsSaved": "Smart thresholds saved.",

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/maelmoreau21/jellytrack/internal/database"
+	"github.com/maelmoreau21/jellytrack/internal/pqtls"
 	"github.com/maelmoreau21/jellytrack/internal/requestip"
 	"github.com/maelmoreau21/jellytrack/internal/settings"
 	"golang.org/x/crypto/scrypt"
@@ -258,7 +259,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if event != "Heartbeat" && event != "PlaybackProgress" {
 		_, _ = h.exec(r.Context(), `INSERT INTO "GlobalSettings" ("id","pluginLastSeen") VALUES ('global',?) ON CONFLICT("id") DO UPDATE SET "pluginLastSeen"=excluded."pluginLastSeen"`, time.Now().UTC().Format(time.RFC3339Nano))
 	}
-	status, result, err := h.handleEvent(r.Context(), event, payload, serverID, server.id, version)
+	ctx := context.WithValue(r.Context(), transportKey{}, requestTransport(r))
+	status, result, err := h.handleEvent(ctx, event, payload, serverID, server.id, version)
 	if err != nil {
 		h.fail(w, "handle plugin event", err)
 		return
@@ -686,6 +688,9 @@ func (h *Handler) heartbeat(ctx context.Context, p map[string]any, serverID stri
 		return 500, nil, err
 	}
 	details := map[string]any{"sessions": len(users), "version": firstString(p, "pluginVersion", "PluginVersion"), "jellyfinVersion": firstString(p, "jellyfinVersion", "JellyfinVersion"), "eventSchemaVersion": schema, "queueDepth": nonNegativeInteger(metrics, "queueDepth", "QueueDepth"), "retries": nonNegativeInteger(metrics, "retries", "Retries", "retryCount", "RetryCount"), "lastHttpCode": nonNegativeInteger(metrics, "lastHttpCode", "LastHttpCode", "lastHttpStatusCode", "LastHttpStatusCode"), "coalescedProgressEvents": nonNegativeInteger(metrics, "coalescedProgressEvents", "CoalescedProgressEvents")}
+	if transport, ok := ctx.Value(transportKey{}).(pqtls.Transport); ok {
+		details["transport"] = transport
+	}
 	_, err := h.exec(ctx, `INSERT INTO "GlobalSettings" ("id","pluginLastSeen","pluginVersion","pluginServerName") VALUES ('global',?,?,?) ON CONFLICT("id") DO UPDATE SET "pluginLastSeen"=excluded."pluginLastSeen","pluginVersion"=excluded."pluginVersion","pluginServerName"=excluded."pluginServerName"`, time.Now().UTC().Format(time.RFC3339Nano), nullableString(firstString(p, "pluginVersion", "PluginVersion")), firstString(p, "serverName", "ServerName"))
 	if err == nil {
 		_, err = h.exec(ctx, `INSERT INTO "SystemHealthState" ("id") VALUES ('global') ON CONFLICT("id") DO NOTHING`)
@@ -1886,4 +1891,17 @@ func mediaResolution(p map[string]any) string {
 		return ""
 	}
 	return value
+}
+
+type transportKey struct{}
+
+// requestTransport records how the plugin reached JellyTrack so the admin view
+// can flag deliveries that are not protected by post-quantum key exchange.
+func requestTransport(r *http.Request) pqtls.Transport {
+	forwarded := false
+	if requestip.TrustedPeer(r.RemoteAddr) {
+		proto := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
+		forwarded = strings.EqualFold(proto, "https")
+	}
+	return pqtls.TransportOf(r.TLS, forwarded)
 }

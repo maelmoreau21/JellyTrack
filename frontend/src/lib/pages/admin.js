@@ -375,13 +375,27 @@
                 : badge(p("stateOk", "OK"), "ar-green");
         const group = (title, html) =>
           `<article class="ar-plugin-card"><h3>${esc(title)}</h3>${html}</article>`;
+        const transportBadge = (transport) => {
+          const mode = transport?.mode;
+          const [key, fallback, tone] =
+            mode === "post-quantum"
+              ? ["transportPostQuantum", "Post-quantique", "ar-green"]
+              : mode === "classical"
+                ? ["transportClassical", "Classique (vulnérable)", "ar-red"]
+                : mode === "proxy"
+                  ? ["transportProxy", "HTTPS via proxy", "ar-amber"]
+                  : mode === "plaintext"
+                    ? ["transportPlaintext", "Non chiffré", "ar-red"]
+                    : ["stateUnknown", "N/A", ""];
+          return `${badge(p(key, fallback), tone)}${transport?.group ? ` ${esc(transport.group)}` : ""}`;
+        };
         let html =
           controls +
           (state.pluginError
             ? `<p class="ar-error" role="alert">${esc(state.pluginError)}</p>`
             : "") +
           `<div class="ar-plugin-metrics">
-      ${group(p("connection", "Connexion"), line(p("status", "Statut"), badge(p(connection.connected ? "online" : "offline", connection.connected ? "En ligne" : "Hors ligne"), connection.connected ? "ar-green" : "ar-red")) + line(p("lastSeen", "Dernière activité"), esc(date(connection.lastSeen))) + line(p("server", "Serveur"), esc(connection.serverName || "—")) + line("Jellyfin", esc(connection.jellyfinVersion || "—")) + line("Plugin", `${esc(connection.version || "—")} ${badge(connection.version?.startsWith("2.") ? "v2 OK" : p("upgradeRequired", "Mise à jour requise"), connection.version?.startsWith("2.") ? "ar-green" : "ar-amber")}`) + line(p("schemaVersion", "Schema"), esc(connection.schemaVersion || "—")))}
+      ${group(p("connection", "Connexion"), line(p("status", "Statut"), badge(p(connection.connected ? "online" : "offline", connection.connected ? "En ligne" : "Hors ligne"), connection.connected ? "ar-green" : "ar-red")) + line(p("lastSeen", "Dernière activité"), esc(date(connection.lastSeen))) + line(p("server", "Serveur"), esc(connection.serverName || "—")) + line("Jellyfin", esc(connection.jellyfinVersion || "—")) + line("Plugin", `${esc(connection.version || "—")} ${badge(connection.version?.startsWith("2.") ? "v2 OK" : p("upgradeRequired", "Mise à jour requise"), connection.version?.startsWith("2.") ? "ar-green" : "ar-amber")}`) + line(p("schemaVersion", "Schema"), esc(connection.schemaVersion || "—")) + line(p("transport", "Chiffrement"), transportBadge(connection.transport)))}
       ${group(p("heartbeatJitter", "Jitter heartbeat"), line(p("p50Interval", "Intervalle P50"), esc(seconds(hb.intervalP50Sec))) + line(p("p95Interval", "Intervalle P95"), esc(seconds(hb.intervalP95Sec))) + line(p("p95Jitter", "Jitter P95"), `${esc(seconds(hb.jitterP95Sec))} ${severity(hb.jitterP95Sec, state.thresholds.jitterWarningSec, state.thresholds.jitterCriticalSec)}`) + line(p("gapNow", "Écart actuel"), `${esc(seconds(hb.gapSec))} ${severity(hb.gapSec, state.thresholds.gapWarningSec, state.thresholds.gapCriticalSec)}`))}
       ${group(p("ingestionReliability", "Fiabilité d’ingestion"), line(p("successRate24h", "Taux de succès (24h)"), ing.successRate24h == null ? "N/A" : number(ing.successRate24h).toFixed(1) + "%") + line(p("failures24h", "Échecs (24h)"), esc(ing.failureCount24h ?? "—")) + line(p("unauthorized", "Non autorisé"), esc(ing.unauthorized24h ?? "—")) + line(p("rateLimited", "Limite de débit"), esc(ing.rateLimited24h ?? "—")))}
       ${group(p("liveStreamHealth", "Santé des flux en direct"), line(p("activeStreams", "Flux actifs"), esc(streams.active ?? "—")) + line(p("transcodes", "Transcodages"), esc(streams.transcodes ?? "—")) + line(p("staleStreams", "Flux inactifs"), esc(streams.stale ?? "—")) + line(p("avgBitrate", "Débit moyen"), esc(bitrate(streams.avgBitrateKbps))))}</div>`;

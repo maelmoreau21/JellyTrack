@@ -93,7 +93,7 @@ func ImportPostgres(ctx context.Context, sourceURL, targetPath string) (map[stri
 		return nil, fmt.Errorf("create target directory: %w", err)
 	}
 
-	source, err := sql.Open("pgx", sourceURL)
+	source, err := openPostgres(sourceURL)
 	if err != nil {
 		return nil, fmt.Errorf("open source PostgreSQL: %w", err)
 	}

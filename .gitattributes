@@ -1,0 +1,4 @@
+# Go embeds web/svelte and checks each file against the SHA-256 in
+# frontend-manifest.json: never convert line endings there (core.autocrlf
+# on Windows would break TestSvelteKitDeliveryAndAllCompiledModules).
+web/svelte/** -text

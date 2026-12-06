@@ -1347,7 +1347,12 @@
     "schemaVersion": "Esquema",
     "progressCoalesces": "Progressos mesclados",
     "precisionProfile": "Perfil",
-    "playbackIntervals": "Reproducao / pausa"
+    "playbackIntervals": "Reproducao / pausa",
+    "transport": "Criptografia",
+    "transportPostQuantum": "Pós-quântica",
+    "transportClassical": "Clássica (vulnerável)",
+    "transportProxy": "HTTPS via proxy",
+    "transportPlaintext": "Sem criptografia"
   },
   "securitySettings": {
     "smartThresholdsSaved": "Smart thresholds saved.",

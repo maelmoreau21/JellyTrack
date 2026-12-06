@@ -1347,7 +1347,12 @@
     "schemaVersion": "Schema",
     "progressCoalesces": "Samengevoegde voortgang",
     "precisionProfile": "Profiel",
-    "playbackIntervals": "Afspelen / pauze"
+    "playbackIntervals": "Afspelen / pauze",
+    "transport": "Versleuteling",
+    "transportPostQuantum": "Post-kwantum",
+    "transportClassical": "Klassiek (kwetsbaar)",
+    "transportProxy": "HTTPS via proxy",
+    "transportPlaintext": "Onversleuteld"
   },
   "securitySettings": {
     "smartThresholdsSaved": "Smart thresholds saved.",

@@ -65,6 +65,7 @@ services:
       # Backup location
       BACKUP_DIR: ${BACKUP_DIR:-/data/backups}
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      BACKUP_ENCRYPTION_PREVIOUS_KEYS: ${BACKUP_ENCRYPTION_PREVIOUS_KEYS:-}
       JELLYTRACK_SUPER_ADMIN_IDENTITIES: ${JELLYTRACK_SUPER_ADMIN_IDENTITIES:-[]}
     volumes:
       - JellyTrack_data:/data

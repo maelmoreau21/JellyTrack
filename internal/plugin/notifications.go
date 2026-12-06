@@ -14,11 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/pqtls"
 	"github.com/maelmoreau21/jellytrack/internal/security"
 )
 
 func newNotificationClient() *http.Client {
-	return &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	pqtls.HardenTransport(transport)
+	return &http.Client{Timeout: 10 * time.Second, Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || !security.IsValidDiscordWebhook(req.URL.String()) {
 			return fmt.Errorf("invalid Discord webhook redirect")
 		}
