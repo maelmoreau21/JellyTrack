@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/maelmoreau21/jellytrack/internal/database"
-	"github.com/maelmoreau21/jellytrack/internal/testdb"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/maelmoreau21/jellytrack/internal/database"
+	"github.com/maelmoreau21/jellytrack/internal/testdb"
 )
 
 func TestVoluntaryAccountLinksAreExclusiveRevocableAndDoNotMergeRoles(t *testing.T) {

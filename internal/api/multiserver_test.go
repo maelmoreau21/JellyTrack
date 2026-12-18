@@ -49,10 +49,10 @@ func TestMultiServerAPIIdentityFiltersAndPresentation(t *testing.T) {
 				}
 				return w.Code, body
 			}
-			if code, servers := call(h.listServers, "/api/servers", ""); code != 200 || len(servers["servers"].([]any)) != 2 {
+			if code, servers := call(h.recoveredServers, "/api/servers", ""); code != 200 || len(servers["servers"].([]any)) != 2 {
 				t.Fatalf("server list %d %+v", code, servers)
 			}
-			if code, servers := call(h.serverCompare, "/api/server-compare", ""); code != 200 || len(servers["servers"].([]any)) != 2 {
+			if code, servers := call(h.recoveredServerCompare, "/api/server-compare", ""); code != 200 || len(servers["servers"].([]any)) != 2 {
 				t.Fatalf("server comparison %d %+v", code, servers)
 			}
 			for _, id := range []string{"same-user", "Alice"} {

@@ -106,118 +106,6 @@ func GetGlobalSettings(ctx context.Context, db *sql.DB) (models.GlobalSettings, 
 	return s, nil
 }
 
-// UpdateGlobalSettings modifies the global settings record.
-func UpdateGlobalSettings(ctx context.Context, db *sql.DB, driver string, s models.GlobalSettings) error {
-	var exLibs any
-	if driver == "postgres" {
-		exLibs = s.ExcludedLibraries
-	} else {
-		b, _ := json.Marshal(s.ExcludedLibraries)
-		exLibs = string(b)
-	}
-
-	query := database.Bind(`
-		INSERT INTO "GlobalSettings" (
-			"id", "discordWebhookUrl", "discordAlertCondition", "discordAlertsEnabled",
-			"maxConcurrentTranscodes", "excludedLibraries", "syncCronHour", "syncCronMinute",
-			"backupCronHour", "backupCronMinute", "defaultLocale", "timeFormat",
-			"wrappedVisible", "wrappedPeriodEnabled", "wrappedStartMonth", "wrappedStartDay",
-			"wrappedEndMonth", "wrappedEndDay", "updatedAt"
-		) VALUES (
-			'global', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-		)
-		ON CONFLICT("id") DO UPDATE SET
-			"discordWebhookUrl" = excluded."discordWebhookUrl",
-			"discordAlertCondition" = excluded."discordAlertCondition",
-			"discordAlertsEnabled" = excluded."discordAlertsEnabled",
-			"maxConcurrentTranscodes" = excluded."maxConcurrentTranscodes",
-			"excludedLibraries" = excluded."excludedLibraries",
-			"syncCronHour" = excluded."syncCronHour",
-			"syncCronMinute" = excluded."syncCronMinute",
-			"backupCronHour" = excluded."backupCronHour",
-			"backupCronMinute" = excluded."backupCronMinute",
-			"defaultLocale" = excluded."defaultLocale",
-			"timeFormat" = excluded."timeFormat",
-			"wrappedVisible" = excluded."wrappedVisible",
-			"wrappedPeriodEnabled" = excluded."wrappedPeriodEnabled",
-			"wrappedStartMonth" = excluded."wrappedStartMonth",
-			"wrappedStartDay" = excluded."wrappedStartDay",
-			"wrappedEndMonth" = excluded."wrappedEndMonth",
-			"wrappedEndDay" = excluded."wrappedEndDay",
-			"updatedAt" = excluded."updatedAt"
-	`, driver)
-
-	_, err := db.ExecContext(ctx, query,
-		s.DiscordWebhookURL, s.DiscordAlertCondition, s.DiscordAlertsEnabled,
-		s.MaxConcurrentTranscodes, exLibs, s.SyncCronHour, s.SyncCronMinute,
-		s.BackupCronHour, s.BackupCronMinute, s.DefaultLocale, s.TimeFormat,
-		s.WrappedVisible, s.WrappedPeriodEnabled, s.WrappedStartMonth, s.WrappedStartDay,
-		s.WrappedEndMonth, s.WrappedEndDay, time.Now().UTC().Format(time.RFC3339Nano),
-	)
-	return err
-}
-
-// ListServers returns all configured Jellyfin servers.
-func ListServers(ctx context.Context, db *sql.DB, driver string) ([]models.Server, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT "id", "jellyfinServerId", "name", "url", "jellyfinApiKey", "allowAuthFallback", "isActive", "createdAt", "updatedAt"
-		FROM "Server"
-		ORDER BY "createdAt" ASC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var servers []models.Server
-	for rows.Next() {
-		var s models.Server
-		var apiKey sql.NullString
-		var created, updated string
-		if err := rows.Scan(&s.ID, &s.JellyfinServerID, &s.Name, &s.URL, &apiKey, &s.AllowAuthFallback, &s.IsActive, &created, &updated); err == nil {
-			if apiKey.Valid {
-				s.JellyfinAPIKey = &apiKey.String
-			}
-			servers = append(servers, s)
-		}
-	}
-	return servers, nil
-}
-
-// SaveServer inserts or updates a Jellyfin server.
-func SaveServer(ctx context.Context, db *sql.DB, driver string, s models.Server) (string, error) {
-	if s.ID == "" {
-		idBytes := make([]byte, 16)
-		_, _ = rand.Read(idBytes)
-		s.ID = hex.EncodeToString(idBytes)
-	}
-
-	query := database.Bind(`
-		INSERT INTO "Server" ("id", "jellyfinServerId", "name", "url", "jellyfinApiKey", "allowAuthFallback", "isActive", "updatedAt")
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT("id") DO UPDATE SET
-			"jellyfinServerId" = excluded."jellyfinServerId",
-			"name" = excluded."name",
-			"url" = excluded."url",
-			"jellyfinApiKey" = COALESCE(excluded."jellyfinApiKey", "Server"."jellyfinApiKey"),
-			"allowAuthFallback" = excluded."allowAuthFallback",
-			"isActive" = excluded."isActive",
-			"updatedAt" = excluded."updatedAt"
-	`, driver)
-
-	_, err := db.ExecContext(ctx, query,
-		s.ID, s.JellyfinServerID, s.Name, s.URL, s.JellyfinAPIKey,
-		s.AllowAuthFallback, s.IsActive, time.Now().UTC().Format(time.RFC3339Nano),
-	)
-	return s.ID, err
-}
-
-// DeleteServer removes a server and cascades to its users, media, and history.
-func DeleteServer(ctx context.Context, db *sql.DB, driver, serverID string) error {
-	_, err := db.ExecContext(ctx, database.Bind(`DELETE FROM "Server" WHERE "id"=?`, driver), serverID)
-	return err
-}
-
 // GeneratePluginKey creates a secure random plugin API key and returns the raw key along with its scrypt hash.
 func GeneratePluginKey(pepper string) (rawKey, hashedKey string, err error) {
 	keyBytes := make([]byte, 32)
@@ -291,20 +179,6 @@ func RotateGlobalPluginKey(ctx context.Context, db *sql.DB, driver string) (stri
 	}
 
 	return rawKey, nil
-}
-
-// RevokeGlobalPluginKey clears the plugin key.
-func RevokeGlobalPluginKey(ctx context.Context, db *sql.DB, driver string) error {
-	query := database.Bind(`
-		UPDATE "GlobalSettings"
-		SET "pluginApiKey" = NULL,
-		    "pluginPreviousApiKey" = NULL,
-		    "pluginKeyExpiresAt" = NULL,
-		    "updatedAt" = ?
-		WHERE "id" = 'global'
-	`, driver)
-	_, err := db.ExecContext(ctx, query, time.Now().UTC().Format(time.RFC3339Nano))
-	return err
 }
 
 func parseStringList(val any) []string {

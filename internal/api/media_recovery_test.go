@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/maelmoreau21/jellytrack/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/maelmoreau21/jellytrack/internal/auth"
 )
 
 func TestHistoricalPopularTracksSeriesPeopleAndCollectionCounts(t *testing.T) {

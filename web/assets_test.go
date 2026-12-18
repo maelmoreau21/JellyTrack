@@ -88,3 +88,16 @@ func TestTextAssetsTransferAndRevalidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAssetCacheControlOnlyCachesFingerprintedFiles(t *testing.T) {
+	for path, want := range map[string]string{
+		"/_app/immutable/chunks/BLku4npy.js":         "public, max-age=31536000, immutable",
+		"/_app/jellytrack-start.6b171fb036635fbb.js": "public, max-age=31536000, immutable",
+		"/_app/version.json":                         "public, no-cache",
+		"/assets/app.css":                            "public, no-cache",
+	} {
+		if got := assetCacheControl(path); got != want {
+			t.Errorf("%s: got %q, want %q", path, got, want)
+		}
+	}
+}

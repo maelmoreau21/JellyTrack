@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"database/sql"
+
 	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/testdb"

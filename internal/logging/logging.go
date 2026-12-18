@@ -2,10 +2,8 @@
 package logging
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/csv"
 	"fmt"
 	"strings"
 
@@ -100,32 +98,4 @@ func GetSystemLogs(ctx context.Context, db *sql.DB, driver string, page, pageSiz
 func ClearSystemLogs(ctx context.Context, db *sql.DB, driver string) error {
 	_, err := db.ExecContext(ctx, database.Bind(`DELETE FROM "AdminAuditLog"`, driver))
 	return err
-}
-
-// ExportLogsCSV exports logs as formatted CSV bytes.
-func ExportLogsCSV(ctx context.Context, db *sql.DB, driver string) ([]byte, error) {
-	rows, err := db.QueryContext(ctx, database.Bind(`
-		SELECT "id", "action", COALESCE("actorUsername", ''), COALESCE("target", ''), COALESCE("ipAddress", ''), COALESCE("details", ''), "createdAt"
-		FROM "AdminAuditLog"
-		ORDER BY "createdAt" DESC
-		LIMIT 5000
-	`, driver))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var buf bytes.Buffer
-	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "Action", "Actor", "Target", "IPAddress", "Details", "CreatedAt"})
-
-	for rows.Next() {
-		var id, action, actor, target, ip, details, createdAt string
-		if err := rows.Scan(&id, &action, &actor, &target, &ip, &details, &createdAt); err == nil {
-			_ = w.Write([]string{id, action, actor, target, ip, details, createdAt})
-		}
-	}
-	w.Flush()
-
-	return buf.Bytes(), nil
 }

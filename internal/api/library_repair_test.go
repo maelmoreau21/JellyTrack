@@ -6,13 +6,14 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/maelmoreau21/jellytrack/internal/backup"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/maelmoreau21/jellytrack/internal/backup"
 )
 
 func TestManualLibraryRepairUsesJellyfinMembershipAndVerifiedBackup(t *testing.T) {

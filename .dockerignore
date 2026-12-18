@@ -6,7 +6,6 @@ scratch
 tmp
 temp
 docs
-public/screenshots
 .venv
 venv
 *.md

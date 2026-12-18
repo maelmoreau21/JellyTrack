@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgtype"
 	"io"
 	"math"
 	"net/http"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -51,10 +52,12 @@ func (h *Handler) recoveredMediaBase(r *http.Request) (string, []any, error) {
 		playback += ` AND p."userId"=(SELECT "userId" FROM playback_identity) AND p."serverId"=(SELECT "serverId" FROM playback_identity)`
 		args = append(args, uid, sid)
 	}
-	cte := `WITH RECURSIVE catalog AS (SELECT m.*,s."name" AS "server",COALESCE((SELECT a."title" FROM "Media" a WHERE a."serverId"=m."serverId" AND a."id"=m."parentId" LIMIT 1),(SELECT a."title" FROM "Media" a WHERE a."serverId"=m."serverId" AND a."jellyfinMediaId"=m."parentId" LIMIT 1)) AS "parentTitle" FROM "Media" m LEFT JOIN "Server" s ON s."id"=m."serverId" WHERE ` + strings.Join(clauses, " AND ") + `), edges("parent","child") AS (SELECT p."id",c."id" FROM catalog p JOIN catalog c ON c."serverId"=p."serverId" AND c."parentId"=p."id" UNION SELECT p."id",c."id" FROM catalog p JOIN catalog c ON c."serverId"=p."serverId" AND c."parentId"=p."jellyfinMediaId"), family("root","member") AS (SELECT "id","id" FROM catalog UNION SELECT f."root",e."child" FROM family f JOIN edges e ON e."parent"=f."member"), ` + identityCTE + `valid AS (SELECT p.* FROM "PlaybackHistory" p JOIN catalog m ON m."id"=p."mediaId" AND m."serverId"=p."serverId" WHERE ` + playback + `), per_media AS (SELECT p."mediaId",COUNT(*) AS "plays",SUM(p."durationWatched")*1000 AS "watchTimeMs",MAX(p."startedAt") AS "lastPlayed",SUM(CASE WHEN p."playMethod"='DirectPlay' THEN 1 ELSE 0 END) AS "directPlays" FROM "PlaybackHistory" p JOIN catalog m ON m."id"=p."mediaId" AND m."serverId"=p."serverId" WHERE ` + playback + ` GROUP BY p."mediaId"), agg AS (SELECT f."root",COALESCE(SUM(p."plays"),0) AS "plays",COALESCE(SUM(p."watchTimeMs"),0) AS "watchTimeMs",MAX(p."lastPlayed") AS "lastPlayed",COALESCE(SUM(p."directPlays"),0) AS "directPlays" FROM family f LEFT JOIN per_media p ON p."mediaId"=f."member" GROUP BY f."root") `
+	cte := `WITH RECURSIVE catalog AS (SELECT m.*,s."name" AS "server",COALESCE((SELECT a."title" FROM "Media" a WHERE a."serverId"=m."serverId" AND a."id"=m."parentId" LIMIT 1),(SELECT a."title" FROM "Media" a WHERE a."serverId"=m."serverId" AND a."jellyfinMediaId"=m."parentId" LIMIT 1)) AS "parentTitle" FROM "Media" m LEFT JOIN "Server" s ON s."id"=m."serverId" WHERE ` + strings.Join(clauses, " AND ") + `), edges("parent","child") AS (SELECT p."id",c."id" FROM catalog p JOIN catalog c ON c."serverId"=p."serverId" AND c."parentId"=p."id" UNION SELECT p."id",c."id" FROM catalog p JOIN catalog c ON c."serverId"=p."serverId" AND c."parentId"=p."jellyfinMediaId"), family("root","member") AS (SELECT "id","id" FROM catalog UNION SELECT f."root",e."child" FROM family f JOIN edges e ON e."parent"=f."member"), ` + identityCTE + `valid AS (SELECT p.* FROM "PlaybackHistory" p JOIN catalog m ON m."id"=p."mediaId" AND m."serverId"=p."serverId" WHERE ` + playback + `), per_media AS (SELECT x."mediaId",x."plays",x."watchTimeMs",x."lastPlayed",x."directPlays" FROM (SELECT p."mediaId",p."serverId",COUNT(*) AS "plays",SUM(p."durationWatched")*1000 AS "watchTimeMs",MAX(p."startedAt") AS "lastPlayed",SUM(CASE WHEN p."playMethod"='DirectPlay' THEN 1 ELSE 0 END) AS "directPlays" FROM "PlaybackHistory" p WHERE ` + playback + ` GROUP BY p."mediaId",p."serverId") x JOIN catalog m ON m."id"=x."mediaId" AND m."serverId"=x."serverId"), agg AS (SELECT f."root",COALESCE(SUM(p."plays"),0) AS "plays",COALESCE(SUM(p."watchTimeMs"),0) AS "watchTimeMs",MAX(p."lastPlayed") AS "lastPlayed",COALESCE(SUM(p."directPlays"),0) AS "directPlays" FROM family f LEFT JOIN per_media p ON p."mediaId"=f."member" GROUP BY f."root") `
 	if h.driver != "postgres" {
 		// Explicit permitted IDs let SQLite seek the mediaId index. A join can
 		// instead walk the server/date index and materialize every wide row.
+		// per_media aggregates first, then joins the catalog: it reads only
+		// PlaybackHistory_counted_media_idx.
 		cte = strings.ReplaceAll(cte, `FROM "PlaybackHistory" p JOIN catalog m ON m."id"=p."mediaId" AND m."serverId"=p."serverId" WHERE `, `FROM "PlaybackHistory" p WHERE p."mediaId" IN (SELECT "id" FROM catalog) AND p."serverId"=(SELECT m."serverId" FROM catalog m WHERE m."id"=p."mediaId") AND `)
 	}
 	return cte, args, nil
@@ -1006,24 +1009,28 @@ func (h *Handler) recoveredMediaPopular(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, 403, "Identité utilisateur introuvable.")
 		return
 	}
-	result := map[string]any{}
-	for _, category := range []struct{ key, kind string }{{"movies", "Movie"}, {"series", "Series"}, {"musicAlbums", "MusicAlbum"}} {
-		items, e := h.recoveredRows(r, base+recoveredItemSelect+`WHERE m."type"=? AND COALESCE(a."plays",0)>0 ORDER BY a."plays" DESC,a."watchTimeMs" DESC,m."title" LIMIT 5`, append(append([]any{}, args...), category.kind)...)
-		if e != nil {
-			jsonError(w, 500, "Impossible de charger les classements.")
-			return
-		}
-		result[category.key] = items
-	}
-	tracks, err := h.recoveredRows(r, base+recoveredItemSelect+`WHERE m."type" IN ('Audio','Track') AND COALESCE(a."plays",0)>0 ORDER BY a."plays" DESC,a."watchTimeMs" DESC,m."title" LIMIT 5`, args...)
+	// Rank on aggregates alone, then build full rows for the 20 winners only:
+	// the item columns (bitrate subquery, resolution) are costly per row.
+	ranking := `, ranked AS (SELECT m."id",ROW_NUMBER() OVER (PARTITION BY CASE WHEN m."type" IN ('Audio','Track') THEN 'Audio' ELSE m."type" END ORDER BY a."plays" DESC,a."watchTimeMs" DESC,m."title") AS "position" FROM catalog m JOIN agg a ON a."root"=m."id" WHERE m."type" IN ('Movie','Series','MusicAlbum','Audio','Track') AND a."plays">0) `
+	winners, err := h.recoveredRows(r, base+ranking+recoveredItemSelect+`WHERE m."id" IN (SELECT "id" FROM ranked WHERE "position"<=5) ORDER BY a."plays" DESC,a."watchTimeMs" DESC,m."title"`, args...)
 	if err != nil {
-		jsonError(w, 500, "Impossible de charger le classement musical.")
+		jsonError(w, 500, "Impossible de charger les classements.")
 		return
 	}
-	result["music"] = tracks
+	result := map[string]any{}
+	categories := map[string]string{"Movie": "movies", "Series": "series", "MusicAlbum": "musicAlbums", "Audio": "music", "Track": "music"}
+	for _, key := range categories {
+		result[key] = []map[string]any{}
+	}
+	for _, item := range winners {
+		if key, ok := categories[mediaString(item["type"])]; ok {
+			result[key] = append(result[key].([]map[string]any), item)
+		}
+	}
 	// Episodes carry sparse person metadata. The historical rankings credit
 	// their Series, resolved by the scoped family relation, alongside movies.
-	played, err := h.recoveredRows(r, base+`SELECT source."directors",source."actors",source."studios",COUNT(p."id") AS "plays",SUM(p."durationWatched")*1000 AS "watchTimeMs" FROM valid p JOIN catalog m ON m."id"=p."mediaId" JOIN catalog source ON source."id"=CASE WHEN m."type"='Movie' THEN m."id" ELSE (SELECT series."id" FROM family f JOIN catalog series ON series."id"=f."root" WHERE f."member"=m."id" AND series."type"='Series' LIMIT 1) END WHERE m."type" IN ('Movie','Episode') GROUP BY source."id",source."directors",source."actors",source."studios"`, args...)
+	// per_media already holds each item's counted plays and watch time.
+	played, err := h.recoveredRows(r, base+`SELECT source."directors",source."actors",source."studios",SUM(p."plays") AS "plays",SUM(p."watchTimeMs") AS "watchTimeMs" FROM per_media p JOIN catalog m ON m."id"=p."mediaId" JOIN catalog source ON source."id"=CASE WHEN m."type"='Movie' THEN m."id" ELSE (SELECT series."id" FROM family f JOIN catalog series ON series."id"=f."root" WHERE f."member"=m."id" AND series."type"='Series' LIMIT 1) END WHERE m."type" IN ('Movie','Episode') GROUP BY source."id",source."directors",source."actors",source."studios"`, args...)
 	if err != nil {
 		jsonError(w, 500, "Impossible de charger les classements.")
 		return
@@ -1069,6 +1076,9 @@ func (h *Handler) recoveredMediaArtist(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 403, "Identité utilisateur introuvable.")
 		return
 	}
+	// Albums and tracks only relate to music items: a music-only catalog keeps
+	// the family closure and aggregates small for the three queries below.
+	base = strings.Replace(base, `FROM "Media" m LEFT JOIN "Server" s ON s."id"=m."serverId" WHERE `, `FROM "Media" m LEFT JOIN "Server" s ON s."id"=m."serverId" WHERE m."type" IN ('MusicArtist','MusicAlbum','Audio','Track') AND `, 1)
 	name := r.PathValue("name")
 	artistWhere := `LOWER(TRIM(COALESCE(m."artist",'')))=LOWER(TRIM(?))`
 	artistArgs := append(append([]any{}, args...), name)

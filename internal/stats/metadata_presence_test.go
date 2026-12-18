@@ -2,8 +2,9 @@ package stats
 
 import (
 	"context"
-	"github.com/maelmoreau21/jellytrack/internal/testdb"
 	"testing"
+
+	"github.com/maelmoreau21/jellytrack/internal/testdb"
 )
 
 func TestMetadataAuditExcludesMusicContainersAndArchivedVideo(t *testing.T) {

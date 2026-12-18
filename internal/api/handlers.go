@@ -669,20 +669,32 @@ func (h *Handler) users(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 500, "Impossible de charger les utilisateurs.")
 		return
 	}
+	// Sort and paginate on the aggregates first: the favourite client and
+	// latest activity subqueries then run for the displayed page only.
 	query := database.Bind(`
-		SELECT u."id", u."username", u."jellyfinUserId", u."lastActive", s."name", u."serverId",
-		       COALESCE(SUM(p."durationWatched"), 0) AS "totalSeconds",
-		       COUNT(p."id") AS "sessionsCount",
-		       COALESCE(SUM(CASE WHEN LOWER(COALESCE(p."playMethod",'')) LIKE '%transcode%' THEN 1 ELSE 0 END), 0) AS "transcodes",
-		       COALESCE(SUM(CASE WHEN LOWER(COALESCE(p."playMethod",'')) NOT LIKE '%transcode%' AND p."id" IS NOT NULL THEN 1 ELSE 0 END), 0) AS "directPlays",
-		       (SELECT p2."clientName" FROM "PlaybackHistory" p2 WHERE p2."userId"=u."id" AND p2."durationWatched">=60 AND p2."clientName" IS NOT NULL AND p2."clientName"<>'' GROUP BY p2."clientName" ORDER BY COUNT(*) DESC, LOWER(p2."clientName") ASC LIMIT 1) AS "favoriteClient",
-		       (SELECT MAX(CASE WHEN p3."endedAt">p3."startedAt" THEN p3."endedAt" ELSE p3."startedAt" END) FROM "PlaybackHistory" p3 WHERE p3."userId"=u."id") AS "latestHistoryDate"
+		SELECT x."id", x."username", x."jellyfinUserId", x."lastActive", x."server", x."serverId",
+		       x."totalSeconds", x."sessionsCount", x."transcodes", x."directPlays",
+		       (SELECT p2."clientName" FROM "PlaybackHistory" p2 WHERE p2."userId"=x."id" AND p2."durationWatched">=60 AND p2."clientName" IS NOT NULL AND p2."clientName"<>'' GROUP BY p2."clientName" ORDER BY COUNT(*) DESC, LOWER(p2."clientName") ASC LIMIT 1) AS "favoriteClient",
+		       (SELECT MAX(CASE WHEN p3."endedAt">p3."startedAt" THEN p3."endedAt" ELSE p3."startedAt" END) FROM "PlaybackHistory" p3 WHERE p3."userId"=x."id") AS "latestHistoryDate"
+		FROM (
+		SELECT u."id", u."username", u."jellyfinUserId", u."lastActive", s."name" AS "server", u."serverId",
+		       COALESCE(a."totalSeconds", 0) AS "totalSeconds",
+		       COALESCE(a."sessionsCount", 0) AS "sessionsCount",
+		       COALESCE(a."transcodes", 0) AS "transcodes",
+		       COALESCE(a."directPlays", 0) AS "directPlays"
 		FROM "User" u
 		LEFT JOIN "Server" s ON s."id"=u."serverId"
-		LEFT JOIN "PlaybackHistory" p ON p."userId"=u."id" AND p."serverId"=u."serverId" AND p."durationWatched">=60`+where+`
-		GROUP BY u."id", u."username", u."jellyfinUserId", u."lastActive", s."name", u."serverId"
+		LEFT JOIN (
+		SELECT p."userId", p."serverId", SUM(p."durationWatched") AS "totalSeconds", COUNT(*) AS "sessionsCount",
+		       SUM(CASE WHEN LOWER(COALESCE(p."playMethod",'')) LIKE '%transcode%' THEN 1 ELSE 0 END) AS "transcodes",
+		       SUM(CASE WHEN LOWER(COALESCE(p."playMethod",'')) NOT LIKE '%transcode%' THEN 1 ELSE 0 END) AS "directPlays"
+		FROM "PlaybackHistory" p WHERE p."durationWatched">=60
+		GROUP BY p."userId", p."serverId"
+		) a ON a."userId"=u."id" AND a."serverId"=u."serverId"`+where+`
 		ORDER BY "totalSeconds" DESC, LOWER(u."username") ASC
 		LIMIT ? OFFSET ?
+		) x
+		ORDER BY x."totalSeconds" DESC, LOWER(x."username") ASC
 	`, h.driver)
 
 	rows, err := h.db.QueryContext(r.Context(), query, append(append([]any{}, scopeArgs...), limit, offset)...)
@@ -800,7 +812,7 @@ func (h *Handler) userDetail(w http.ResponseWriter, r *http.Request) {
 	var dbUID, username, jid, accountServerID string
 	var lastActive, server sql.NullString
 	userQuery := `SELECT u."id",u."username",u."jellyfinUserId",u."lastActive",s."name",u."serverId" FROM "User" u LEFT JOIN "Server" s ON s."id"=u."serverId" WHERE `
-	userArgs := []any{id, id, id}
+	var userArgs []any
 	if isSelf {
 		userQuery += `u."id"=? AND u."serverId"=?`
 		userArgs = []any{id, authorizedServerID}
@@ -1392,28 +1404,6 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	h.saveRecoveredSettings(w, r)
 }
 
-func (h *Handler) listServers(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.db.QueryContext(r.Context(), `SELECT "id","jellyfinServerId","name","url","allowAuthFallback","isActive" FROM "Server" ORDER BY "name" ASC`)
-	if err != nil {
-		jsonError(w, 500, "Erreur de lecture.")
-		return
-	}
-	defer rows.Close()
-
-	servers := []map[string]any{}
-	for rows.Next() {
-		var id, jid, name, url string
-		var fallback, active bool
-		if rows.Scan(&id, &jid, &name, &url, &fallback, &active) == nil {
-			servers = append(servers, map[string]any{
-				"id": id, "jellyfinServerId": jid, "name": name, "url": url,
-				"allowAuthFallback": fallback, "isActive": active,
-			})
-		}
-	}
-	jsonResponse(w, 200, map[string]any{"servers": servers})
-}
-
 func (h *Handler) saveServer(w http.ResponseWriter, r *http.Request) {
 	defer h.clearLibraryAccessCache()
 	var input struct {
@@ -1647,20 +1637,6 @@ func (h *Handler) deleteServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonResponse(w, 200, map[string]any{"ok": true, "server": map[string]any{"id": id}})
-}
-
-func (h *Handler) rotateServerPluginKey(w http.ResponseWriter, r *http.Request) {
-	tokenBytes := make([]byte, 32)
-	rand.Read(tokenBytes)
-	newKey := hex.EncodeToString(tokenBytes)
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-
-	_, err := h.db.ExecContext(r.Context(), database.Bind(`UPDATE "GlobalSettings" SET "pluginPreviousApiKey"="pluginApiKey", "pluginApiKey"=?, "pluginKeyCreatedAt"=? WHERE "id"='global'`, h.driver), newKey, now)
-	if err != nil {
-		jsonError(w, 500, "Impossible de renouveler la clé plugin.")
-		return
-	}
-	jsonResponse(w, 200, map[string]string{"pluginApiKey": newKey})
 }
 
 func (h *Handler) jellyfinWebhook(w http.ResponseWriter, r *http.Request) {
@@ -2072,7 +2048,8 @@ func excludedLibrariesClause(driver, mediaAlias string) string {
 	if driver == "postgres" {
 		return `NOT (` + mediaAlias + `."libraryName" = ANY(COALESCE((SELECT "excludedLibraries" FROM "GlobalSettings" WHERE "id"='global'),ARRAY[]::TEXT[])))`
 	}
-	return `NOT EXISTS (SELECT 1 FROM json_each(COALESCE((SELECT "excludedLibraries" FROM "GlobalSettings" WHERE "id"='global'),'[]')) ex WHERE ex.value=` + mediaAlias + `."libraryName")`
+	// Uncorrelated NOT IN: SQLite builds the excluded set once per statement.
+	return `(` + mediaAlias + `."libraryName" IS NULL OR ` + mediaAlias + `."libraryName" NOT IN (SELECT value FROM json_each(COALESCE((SELECT "excludedLibraries" FROM "GlobalSettings" WHERE "id"='global'),'[]')) WHERE value IS NOT NULL))`
 }
 
 func parseStringList(s string) []string {
@@ -2091,16 +2068,6 @@ func (h *Handler) mediaCollections(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) newsletterData(w http.ResponseWriter, r *http.Request) { h.recoveredNewsletter(w, r) }
-
-func (h *Handler) serverCompare(w http.ResponseWriter, r *http.Request) {
-	servers, err := h.recoveredRows(r, `SELECT s."id",s."name",s."url",s."isActive",(SELECT COUNT(*) FROM "Media" m WHERE m."serverId"=s."id") AS "mediaCount",(SELECT COUNT(*) FROM "User" u WHERE u."serverId"=s."id") AS "userCount",(SELECT COUNT(*) FROM "PlaybackHistory" p WHERE p."serverId"=s."id") AS "playsCount",(SELECT COUNT(*) FROM "ActiveStream" a WHERE a."serverId"=s."id") AS "activeStreams" FROM "Server" s ORDER BY s."name",s."id"`)
-	if err != nil {
-		jsonError(w, 500, "Cannot read servers")
-		return
-	}
-
-	jsonResponse(w, 200, map[string]any{"servers": servers})
-}
 
 func (h *Handler) userWrapped(w http.ResponseWriter, r *http.Request) {
 	_, yearErr := wrappedYear(r)
@@ -2147,7 +2114,7 @@ func (h *Handler) userWrapped(w http.ResponseWriter, r *http.Request) {
 	var uid, uname, jid string
 	var accountServerID string
 	userQuery := `SELECT "id","username","jellyfinUserId","serverId" FROM "User" WHERE `
-	userArgs := []any{id, id, id}
+	var userArgs []any
 	if !isAdmin {
 		userQuery += `"id"=?`
 		userArgs = []any{id}

@@ -200,5 +200,3 @@ func TestLoadAutoDetectsPostgresFromURLOrLegacyEnv(t *testing.T) {
 		}
 	})
 }
-
-

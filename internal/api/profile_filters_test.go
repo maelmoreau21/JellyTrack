@@ -1,10 +1,11 @@
 package api
 
 import (
-	"github.com/maelmoreau21/jellytrack/internal/testdb"
 	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"github.com/maelmoreau21/jellytrack/internal/testdb"
 )
 
 func TestProfileFilterOptionsStayCompleteAndServerScoped(t *testing.T) {

@@ -153,7 +153,7 @@ func TestServerCRUDAndSSRFPrevention(t *testing.T) {
 
 	// 4. List servers
 	wList := httptest.NewRecorder()
-	h.listServers(wList, httptest.NewRequest("GET", "/api/settings/jellyfin-servers", nil))
+	h.recoveredServers(wList, httptest.NewRequest("GET", "/api/settings/jellyfin-servers", nil))
 	if wList.Code != 200 {
 		t.Fatalf("list status=%d", wList.Code)
 	}
@@ -466,7 +466,7 @@ func TestNewHandlersWrappedCollectionsNewsletterServerCompare(t *testing.T) {
 
 	// 3. Server compare
 	wComp := httptest.NewRecorder()
-	h.serverCompare(wComp, httptest.NewRequest("GET", "/api/admin/server-compare", nil))
+	h.recoveredServerCompare(wComp, httptest.NewRequest("GET", "/api/admin/server-compare", nil))
 	if wComp.Code != 200 {
 		t.Fatalf("server compare status=%d", wComp.Code)
 	}

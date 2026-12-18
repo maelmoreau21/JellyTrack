@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/maelmoreau21/jellytrack/internal/database"
-	"github.com/maelmoreau21/jellytrack/internal/testdb"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/maelmoreau21/jellytrack/internal/database"
+	"github.com/maelmoreau21/jellytrack/internal/testdb"
 
 	"github.com/maelmoreau21/jellytrack/internal/auth"
 )

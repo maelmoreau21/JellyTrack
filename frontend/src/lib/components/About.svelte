@@ -7,10 +7,10 @@
   const features = $derived(i18n.t('about.featuresList'));
   const stack = $derived([
     ['server', 'Go', '1.27', copy('Serveur HTTP natif et binaire autonome', 'Native HTTP server and standalone binary')],
-    ['palette', 'HTML / JavaScript', '', copy('Interface embarquée, sans framework au runtime', 'Embedded interface without a runtime framework')],
+    ['palette', 'SvelteKit / Svelte', '5.61', copy('Interface compilée et embarquée dans le binaire', 'Compiled interface embedded in the binary')],
     ['database', 'SQLite / PostgreSQL', '', copy('Stockage persistant et migrations SQL', 'Persistent storage and SQL migrations')],
-    ['chart', 'Chart.js', '4.5.1', copy('Bibliothèque de graphiques interactifs', 'Interactive chart library')],
-    ['shield', 'Go OIDC / Sessions', '3.21.0', copy('Authentification Jellyfin et OpenID Connect', 'Jellyfin and OpenID Connect authentication')],
+    ['chart', 'Chart.js', '4.6.3', copy('Bibliothèque de graphiques interactifs', 'Interactive chart library')],
+    ['shield', 'Go OIDC / Sessions', '3.22.0', copy('Authentification Jellyfin et OpenID Connect', 'Jellyfin and OpenID Connect authentication')],
     ['clock', 'Go Scheduler', '', text('techCron')]
   ]);
 </script>
@@ -18,7 +18,7 @@
 <div class="about-historical">
   <header class="about-historical-heading">
     <div class="about-historical-brand"><img src="/assets/logo.svg" alt="Logo" width="48" height="48"><h1>JellyTrack</h1></div>
-    <p>{text('description')}</p><div class="about-historical-version">{text('version', { version: version || '3.3.0' })}</div>
+    <p>{text('description')}</p><div class="about-historical-version">{text('version', { version: version || '3.4.0' })}</div>
   </header>
   <section class="about-historical-card">
     <header><h2 class="about-heart"><AboutIcon name="heart" /><span>{text('features')}</span></h2></header>

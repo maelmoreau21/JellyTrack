@@ -64,7 +64,7 @@ func (h *Handler) monthlyDiscordPayload(ctx context.Context, today time.Time) (m
 		return fmt.Sprintf("%02d %s %d", t.Day(), months[int(t.Month())-1], t.Year())
 	}
 	return map[string]any{
-		"username": "JellyTrack Rewind", "avatar_url": "https://raw.githubusercontent.com/maelmoreau21/JellyTrack/main/public/icon.svg",
+		"username": "JellyTrack Rewind", "avatar_url": "https://raw.githubusercontent.com/maelmoreau21/JellyTrack/main/frontend/static/assets/icon.svg",
 		"embeds": []map[string]any{{"title": "✨ JellyTrack Rewind — Bilan du Mois", "description": fmt.Sprintf("Voici le récapitulatif des 30 derniers jours (%s au %s) sur votre serveur multimédia !", date(start), date(today)), "color": 11164867,
 			"fields": []map[string]any{{"name": "⏱️ Temps de Visionnage", "value": fmt.Sprintf("**%.0f heures**", float64(duration)/3600), "inline": true}, {"name": "🎬 Lectures Totales", "value": fmt.Sprintf("**%d sessions**", plays), "inline": true}, {"name": "👑 Spectateur du Mois", "value": fmt.Sprintf("**%s** (%.0fh)", name, hours), "inline": false}, {"name": "🏆 Podium des Médias", "value": mediaText, "inline": false}},
 			"footer": map[string]string{"text": "JellyTrack • Analyse & Statistiques pour Jellyfin"}, "timestamp": today.Format(time.RFC3339)}},

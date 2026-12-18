@@ -1,8 +1,9 @@
 package api
 
 import (
-	"github.com/maelmoreau21/jellytrack/internal/backup"
 	"net/http"
+
+	"github.com/maelmoreau21/jellytrack/internal/backup"
 )
 
 func (h *Handler) backupExportFull(w http.ResponseWriter, r *http.Request) {

@@ -20,14 +20,11 @@ reste Go, sans serveur Node.
 - `src/lib/view-renderers.ts` : montage, actualisation et démontage des composants.
 - `src/lib/runtime/modules.ts` : chargement différé des modules de pages.
 
-Les sources ne sont plus produites par remplacement de texte dans `web/dist`.
-`sync-legacy.mjs` et le chargement de scripts DOM ont été supprimés.
-`web/dist` reste une référence historique pour les tests, hors du frontend livré.
 Les droits, sessions, données et API restent gérés par Go.
 
 ## Compiler
 
-Depuis la racine, Node 24 et les dépendances verrouillées :
+Depuis la racine, Node 26 et les dépendances verrouillées :
 
 ```powershell
 npm ci --prefix frontend
@@ -51,34 +48,15 @@ sur 127.0.0.1:8080. Utiliser un backend et une base de test séparés.
 ## Validation
 
 ```powershell
+npm run check --prefix frontend
 npm run test:runtime --prefix frontend
-npm run test:browser --prefix frontend -- --production --sidebar
-npm run test:login --prefix frontend -- --production --contracts
-npm run test:dashboard --prefix frontend -- --production --widgets
-npm run test:backups --prefix frontend
-npm run test:accounts --prefix frontend
-npm run test:users --prefix frontend
 npm run test:settings --prefix frontend
-python frontend/scripts/compare-dashboard-pixels.py --widgets
-python frontend/scripts/compare-page-pixels.py backups
-python frontend/scripts/compare-page-pixels.py accounts
-python frontend/scripts/compare-page-pixels.py users
 ```
 
-L'intégration complète construit un serveur Go puis contrôle 34 routes, avec
-une base SQLite jetable et des réponses API enregistrées. 31 routes conservent
-la comparaison historique ; les trois paramètres redessinés sont contrôlés par
-`test:settings` (12 scénarios mobile/desktop, clair/sombre, écritures et erreurs) :
-
-```powershell
-go build -o scratch/frontend-integration-qa/jellytrack.exe ./cmd/jellytrack
-npm run test:integration --prefix frontend
-```
-
-Les preuves vont dans `scratch/frontend-sveltekit-*-qa`, ignoré par Git, et dans
-les artefacts CI. Les tests contrôlent les API, textes, liens, graphiques et
-interactions. Les comparaisons strictes des pages conservées ont zéro pixel
-modifié dans les scénarios testés. Les nouveaux paramètres changent volontairement
-de présentation. Les captures intégrales conservent quelques
-variations de rasterisation/états transitoires ; elles ne certifient pas chaque
-pixel de chaque page, ni une instance réelle Jellyfin/SSO.
+`test:runtime` vérifie les contrats d'API du runtime, sans réseau.
+`test:settings` lance Chromium (Playwright) sur les pages Paramètres
+Jellyfin, Médias et Sécurité : mobile et desktop, thèmes clair et sombre,
+écritures et erreurs. Ses captures vont dans
+`scratch/frontend-sveltekit-settings-qa`, ignoré par Git, et dans les artefacts CI.
+Le parcours navigateur multi-serveur est couvert par
+`scripts/security-qa/browser.cjs` (job CI `browser-security`).

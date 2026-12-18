@@ -3,10 +3,11 @@ package jellyfin
 import (
 	"context"
 	"fmt"
-	"github.com/maelmoreau21/jellytrack/internal/testdb"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/maelmoreau21/jellytrack/internal/testdb"
 )
 
 func TestFullSyncReplacementAndRemovalPreserveHistory(t *testing.T) {

@@ -3,13 +3,14 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/maelmoreau21/jellytrack/internal/database"
 	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/maelmoreau21/jellytrack/internal/database"
 )
 
 func TestProgressivePopularAlbumAndLibraries(t *testing.T) {

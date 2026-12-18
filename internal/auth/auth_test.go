@@ -364,3 +364,7 @@ func TestGroupClaimsAcceptScalarWithoutInventingMemberships(t *testing.T) {
 		})
 	}
 }
+
+func (m *Manager) createSession(w http.ResponseWriter, r *http.Request, username, role string, rememberMe ...bool) (string, error) {
+	return m.createSessionIdentity(w, r, Principal{Username: username, Role: role}, rememberMe...)
+}

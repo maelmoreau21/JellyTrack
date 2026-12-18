@@ -472,10 +472,6 @@ func (m *Manager) oidcConfigWith(ctx context.Context, cfg resolvedOIDCConfig, re
 	return provider, config, nil
 }
 
-func (m *Manager) createSession(w http.ResponseWriter, r *http.Request, username, role string, rememberMe ...bool) (string, error) {
-	return m.createSessionIdentity(w, r, Principal{Username: username, Role: role}, rememberMe...)
-}
-
 func (m *Manager) createSessionIdentity(w http.ResponseWriter, r *http.Request, principal Principal, rememberMe ...bool) (string, error) {
 	principal.IdentityVersion = 2
 	idBytes := make([]byte, 32)

@@ -61,7 +61,32 @@ func Open(ctx context.Context, cfg config.Config) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := Optimize(ctx, db, cfg.DatabaseDriver); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+// Optimize refreshes SQLite's planner statistics where they are missing or
+// stale. Without them SQLite picks indexes blindly. The analysis limit bounds
+// the cost on large databases. PostgreSQL's autovacuum already does this.
+func Optimize(ctx context.Context, db *sql.DB, driver string) error {
+	if driver != driverSQLite {
+		return nil
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("optimize database: %w", err)
+	}
+	defer conn.Close()
+	if _, err = conn.ExecContext(ctx, `PRAGMA analysis_limit=1000`); err == nil {
+		_, err = conn.ExecContext(ctx, `PRAGMA optimize=0x10002`)
+	}
+	if err != nil {
+		return fmt.Errorf("optimize database: %w", err)
+	}
+	return nil
 }
 
 func sqliteDSN(path string) string {
@@ -78,6 +103,8 @@ func sqliteDSN(path string) string {
 	query.Add("_pragma", "busy_timeout(5000)")
 	query.Add("_pragma", "synchronous(NORMAL)")
 	query.Add("_pragma", "foreign_keys(ON)")
+	// Reads go through the OS page cache instead of copies in private memory.
+	query.Add("_pragma", "mmap_size(1073741824)")
 	return (&url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}).String()
 }
 

@@ -9,26 +9,20 @@
     "prepare": "node scripts/prepare-assets.mjs && svelte-kit sync",
     "dev": "node scripts/prepare-assets.mjs && vite dev --host 127.0.0.1",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test:browser": "node scripts/browser-parity.mjs",
-    "test:login": "node scripts/login-parity.mjs",
     "test:runtime": "node scripts/runtime-contracts.mjs",
-    "test:dashboard": "node scripts/dashboard-parity.mjs",
-    "test:backups": "node scripts/backups-parity.mjs",
-    "test:accounts": "node scripts/accounts-parity.mjs",
-    "test:users": "node scripts/users-parity.mjs",
     "test:settings": "node scripts/settings-native.mjs",
-    "test:integration": "node scripts/integration-parity.mjs",
     "build": "node scripts/prepare-assets.mjs && vite build && node scripts/externalize-bootstrap.mjs && node scripts/install-build.mjs",
     "preview": "vite preview --host 127.0.0.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.1",
     "@sveltejs/adapter-static": "4.0.1",
-    "@sveltejs/kit": "3.4.1",
+    "@sveltejs/kit": "3.5.3",
+    "@sveltejs/ts-content-mapper": "0.2.1",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
-    "svelte": "5.60.0",
-    "svelte-check": "4.7.9",
-    "typescript": "6.0.3",
-    "vite": "8.4.1"
+    "svelte": "5.61.1",
+    "svelte-check": "4.8.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
   }
 }

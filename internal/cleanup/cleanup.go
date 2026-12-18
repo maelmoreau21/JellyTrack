@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/maelmoreau21/jellytrack/internal/database"
@@ -287,15 +286,4 @@ func TelemetryRetention(ctx context.Context, db *sql.DB, driver string, retentio
 		return 0, fmt.Errorf("telemetry retention cleanup: %w", err)
 	}
 	return res.RowsAffected()
-}
-
-func minInt64(a, b int64) int64 {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func roundSec(ticks int64) int64 {
-	return int64(math.Round(float64(ticks) / 10_000_000))
 }

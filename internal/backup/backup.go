@@ -868,14 +868,3 @@ func ResolveAutoBackupFile(backupDir, fileName string) (string, error) {
 
 	return absTarget, nil
 }
-
-func parseJSONList(s string) []string {
-	var list []string
-	if strings.TrimSpace(s) != "" {
-		_ = json.Unmarshal([]byte(s), &list)
-	}
-	if list == nil {
-		list = []string{}
-	}
-	return list
-}

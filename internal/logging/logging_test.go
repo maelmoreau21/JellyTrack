@@ -10,7 +10,7 @@ import (
 	"github.com/maelmoreau21/jellytrack/internal/database"
 )
 
-func TestSystemLogsAndExport(t *testing.T) {
+func TestSystemLogsListAndClear(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "logging_test.db")
 	db, err := database.Open(context.Background(), config.Config{
 		DatabaseDriver: "sqlite",
@@ -31,14 +31,6 @@ func TestSystemLogsAndExport(t *testing.T) {
 	}
 	if total != 1 || len(logs) != 1 {
 		t.Fatalf("expected 1 log, got total=%d len=%d", total, len(logs))
-	}
-
-	csvBytes, err := ExportLogsCSV(ctx, db, "sqlite")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(csvBytes) == 0 {
-		t.Error("expected non-empty CSV output")
 	}
 
 	if err := ClearSystemLogs(ctx, db, "sqlite"); err != nil {

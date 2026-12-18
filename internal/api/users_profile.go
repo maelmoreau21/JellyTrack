@@ -670,28 +670,3 @@ func (h *Handler) profileMediaSubtitle(r *http.Request, serverID, kind, parentID
 	}
 	return parentTitle.String
 }
-
-func (h *Handler) profileTelemetry(r *http.Request, playbackID, userID, serverID string) ([]map[string]any, error) {
-	scope, args := h.profileLibraryScope(r, userID, serverID)
-	args = append([]any{playbackID}, args...)
-	rows, err := h.db.QueryContext(r.Context(), database.Bind(`SELECT t."eventType",t."positionMs",t."createdAt",t."metadata" FROM "TelemetryEvent" t JOIN "PlaybackHistory" p ON p."id"=t."playbackId" AND p."serverId"=t."serverId" JOIN "Media" m ON m."id"=p."mediaId" AND m."serverId"=p."serverId" WHERE t."playbackId"=? AND `+scope+` ORDER BY t."createdAt" DESC,t."id" DESC LIMIT 200`, h.driver), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	events := []map[string]any{}
-	for rows.Next() {
-		var event, created string
-		var position int64
-		var metadata sql.NullString
-		if err := rows.Scan(&event, &position, &created, &metadata); err != nil {
-			return nil, err
-		}
-		var meta any
-		if metadata.Valid {
-			_ = json.Unmarshal([]byte(metadata.String), &meta)
-		}
-		events = append(events, map[string]any{"eventType": event, "positionMs": position, "createdAt": created, "metadata": meta})
-	}
-	return events, rows.Err()
-}

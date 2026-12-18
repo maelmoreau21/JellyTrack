@@ -54,6 +54,7 @@ frontend/src/app.html
 frontend/src/lib/legacy-shell.html
 *.py[cod]
 /docs/**/*.png
+!/docs/screenshots/*.png
 /docs/**/*.jpg
 /docs/**/*.jpeg
 /docs/**/*.webp

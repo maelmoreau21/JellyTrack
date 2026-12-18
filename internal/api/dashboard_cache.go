@@ -5,6 +5,11 @@ import (
 	"time"
 )
 
+// Aggregates over days of history barely move in half a minute, while one
+// "all time" computation costs seconds on a large history. Live sessions use
+// their own stream and are not part of this cache.
+const dashboardCacheTTL = 30 * time.Second
+
 type dashboardCacheEntry struct {
 	data    []byte
 	expires time.Time
@@ -25,7 +30,7 @@ func (h *Handler) storeDashboard(key string, data []byte) {
 	if h.dashboardCache == nil || len(h.dashboardCache) >= 32 {
 		h.dashboardCache = map[string]dashboardCacheEntry{}
 	}
-	h.dashboardCache[key] = dashboardCacheEntry{data: data, expires: time.Now().Add(5 * time.Second)}
+	h.dashboardCache[key] = dashboardCacheEntry{data: data, expires: time.Now().Add(dashboardCacheTTL)}
 }
 func writeDashboardJSON(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -100,9 +100,3 @@ go test ./internal/stats -run '^$' -bench BenchmarkDashboardLargeHistory -benchm
 `go test -race ./...` nécessite CGO et un compilateur C. Les tests PostgreSQL utilisent `JELLYTRACK_TEST_POSTGRES_URL` pointant vers une instance locale de test ; chaque test crée puis supprime uniquement son schéma isolé. Le CI inclut ce service et conserve les résultats visuels comme artefacts, au lieu d'ajouter de nouvelles captures dans Git.
 
 Le script `scripts/security-qa/browser.cjs` vérifie le parcours réel du navigateur avec deux serveurs simulés et une base jetable. Il n'utilise aucun compte de production. Ces contrôles ne remplacent pas un test de lecture Jellyfin, une validation réelle du fournisseur OIDC ou un pentest de l'installation.
-
-## Captures historiques
-
-`docs/AUDIT_ASSET_ARCHIVE.json` indexe les fichiers déplacés, leurs tailles, leurs hashes et la révision d'origine. Les illustrations du README restent suivies. Les liens des rapports vers les captures archivées utilisent la révision GitHub immuable d'origine.
-
-L'archive externe du 13 octobre 2026 est `2026-10-13-audit-assets-6f0109c.zip`. Son manifeste permet de vérifier et de récupérer les anciennes preuves. Cette opération réduit le checkout courant ; elle ne réécrit pas l'historique Git et ne réduit donc pas à elle seule les anciens objets d'un clone complet. Aucun push forcé n'est requis.

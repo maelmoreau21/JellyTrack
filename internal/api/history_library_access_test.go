@@ -120,17 +120,6 @@ func TestPersonalHistoryRechecksLibraryPermissions(t *testing.T) {
 					if tc.count < 2 && strings.Contains(string(encoded), "Secret") {
 						t.Fatalf("hidden profile/facet leaked: %s", encoded)
 					}
-					events, err := h.profileTelemetry(r, "secret", "u", "s")
-					if err != nil {
-						t.Fatal(err)
-					}
-					expected := 0
-					if tc.count == 2 {
-						expected = 1
-					}
-					if len(events) != expected {
-						t.Fatalf("hidden telemetry=%v", events)
-					}
 					r.SetPathValue("id", "me")
 					w := httptest.NewRecorder()
 					h.userDetail(w, r)

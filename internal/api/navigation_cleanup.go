@@ -144,9 +144,25 @@ func (h *Handler) navigationCleanup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	sort.Slice(ghosts, func(i, j int) bool { return ghosts[i].CreatedAt < ghosts[j].CreatedAt })
-	sort.Slice(abandoned, func(i, j int) bool { return abandoned[i].Completion < abandoned[j].Completion })
-	sort.Slice(duplicates, func(i, j int) bool { return duplicates[i].Title < duplicates[j].Title })
+	// Items come from a map: break ties on ID so the order is stable.
+	sort.Slice(ghosts, func(i, j int) bool {
+		if ghosts[i].CreatedAt != ghosts[j].CreatedAt {
+			return ghosts[i].CreatedAt < ghosts[j].CreatedAt
+		}
+		return ghosts[i].ID < ghosts[j].ID
+	})
+	sort.Slice(abandoned, func(i, j int) bool {
+		if abandoned[i].Completion != abandoned[j].Completion {
+			return abandoned[i].Completion < abandoned[j].Completion
+		}
+		return abandoned[i].ID < abandoned[j].ID
+	})
+	sort.Slice(duplicates, func(i, j int) bool {
+		if duplicates[i].Title != duplicates[j].Title {
+			return duplicates[i].Title < duplicates[j].Title
+		}
+		return duplicates[i].ID < duplicates[j].ID
+	})
 	jsonResponse(w, 200, map[string]any{"ghostMedia": ghosts, "abandonedMedia": abandoned, "duplicateMedia": duplicates})
 }
 

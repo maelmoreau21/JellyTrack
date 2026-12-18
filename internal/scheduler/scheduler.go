@@ -10,6 +10,7 @@ import (
 
 	"github.com/maelmoreau21/jellytrack/internal/backup"
 	"github.com/maelmoreau21/jellytrack/internal/cleanup"
+	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/jellyfin"
 )
 
@@ -122,6 +123,10 @@ func (r *Runner) Start(ctx context.Context) {
 			r.logger.Error("telemetry retention failed", "error", err)
 		} else {
 			r.logger.Info("telemetry retention completed", "deleted_events", deletedTel)
+		}
+
+		if err := database.Optimize(ctx, r.db, r.driver); err != nil {
+			r.logger.Error("database optimize failed", "error", err)
 		}
 	})
 	r.startTask(ctx, 24*time.Hour, "log retention", r.runLogRetention)

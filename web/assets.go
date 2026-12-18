@@ -38,7 +38,8 @@ func textAssets(files fs.FS, fallback http.Handler) http.Handler {
 				return nil
 			}
 			var compressed bytes.Buffer
-			writer := gzip.NewWriter(&compressed)
+			// Compressed once at startup: spend the CPU on the smallest output.
+			writer, _ := gzip.NewWriterLevel(&compressed, gzip.BestCompression)
 			_, _ = writer.Write(data)
 			_ = writer.Close()
 			asset := staticAsset{plain: data, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(data)), contentType: mime.TypeByExtension(path.Ext(name))}
@@ -58,9 +59,7 @@ func textAssets(files fs.FS, fallback http.Handler) http.Handler {
 		data := asset.plain
 		etag := asset.etag
 		w.Header().Set("Vary", "Accept-Encoding")
-		// Filenames are not fingerprinted: always validate before reuse so an
-		// upgrade cannot leave an old script paired with new HTML or API contracts.
-		w.Header().Set("Cache-Control", "public, no-cache")
+		w.Header().Set("Cache-Control", assetCacheControl(r.URL.Path))
 		w.Header().Set("Content-Type", asset.contentType)
 		if len(asset.compressed) > 0 && r.Header.Get("Range") == "" && acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			data = asset.compressed
@@ -70,6 +69,17 @@ func textAssets(files fs.FS, fallback http.Handler) http.Handler {
 		w.Header().Set("ETag", etag)
 		http.ServeContent(w, r, path.Base(r.URL.Path), time.Time{}, bytes.NewReader(data))
 	})
+}
+
+// SvelteKit fingerprints everything under /_app/immutable/ and the bootstrap
+// script name carries its content hash: a new release uses new URLs, so these
+// never need revalidation. Other files keep their names across upgrades and
+// are always validated, so an old script never pairs with new HTML or APIs.
+func assetCacheControl(urlPath string) string {
+	if strings.HasPrefix(urlPath, "/_app/immutable/") || (strings.HasPrefix(urlPath, "/_app/jellytrack-start.") && strings.HasSuffix(urlPath, ".js")) {
+		return "public, max-age=31536000, immutable"
+	}
+	return "public, no-cache"
 }
 
 func acceptsGzip(header string) bool {

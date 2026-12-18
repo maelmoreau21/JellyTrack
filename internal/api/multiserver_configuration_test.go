@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/maelmoreau21/jellytrack/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/maelmoreau21/jellytrack/internal/auth"
 
 	"github.com/maelmoreau21/jellytrack/internal/testdb"
 )

@@ -357,21 +357,6 @@ func (h *Handler) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, 200, map[string]any{"success": true})
 }
 
-func (h *Handler) adminDeleteStaleMovies(w http.ResponseWriter, r *http.Request) {
-	res, err := h.db.ExecContext(r.Context(), database.Bind(`
-		DELETE FROM "Media"
-		WHERE "id" NOT IN (SELECT DISTINCT "mediaId" FROM "PlaybackHistory")
-		  AND "id" NOT IN (SELECT DISTINCT "mediaId" FROM "ActiveStream")
-	`, h.driver))
-	if err != nil {
-		jsonError(w, 500, "Impossible de nettoyer les médias obsolètes.")
-		return
-	}
-	rowsAff, _ := res.RowsAffected()
-	_ = security.LogAudit(r.Context(), h.db, h.driver, "admin.cleanup.delete_stale_movies", nil, nil, nil, nil, map[string]any{"deletedCount": rowsAff})
-	jsonResponse(w, 200, map[string]any{"success": true, "deletedCount": rowsAff})
-}
-
 func (h *Handler) predictions(w http.ResponseWriter, r *http.Request) {
 	pred, err := stats.GetPredictions(r.Context(), h.db, h.driver)
 	if err != nil {

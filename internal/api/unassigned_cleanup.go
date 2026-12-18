@@ -7,11 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/maelmoreau21/jellytrack/internal/jellyfin"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/maelmoreau21/jellytrack/internal/jellyfin"
 
 	"github.com/maelmoreau21/jellytrack/internal/media"
 	"github.com/maelmoreau21/jellytrack/internal/security"

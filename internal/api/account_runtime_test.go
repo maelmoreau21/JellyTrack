@@ -3,9 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"github.com/maelmoreau21/jellytrack/internal/auth"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/maelmoreau21/jellytrack/internal/auth"
 )
 
 func TestMyAccountAdminResolvesServerAndUUIDAlias(t *testing.T) {

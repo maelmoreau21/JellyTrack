@@ -19,21 +19,19 @@ Read this document before changing the project.
 
 ## Frontend source and delivery
 
-The user authorized a SvelteKit 3 / Svelte 5 / TypeScript migration on
-`codex/frontend-sveltekit`. `frontend/README.md` and `frontend/DEV_STATE.md`
-describe its scope and evidence. `frontend` owns the sources; `npm run build`
-produces `frontend/build` and installs `web/svelte`, which Go embeds. All three
-Dockerfiles build this frontend before Go. `web/dist` is a historical QA reference,
-not a delivery input. Some pages retain their JavaScript controllers as compiled
-modules; do not claim every template is native Svelte. Preserve API contracts,
-permissions, multi-server identity and data. Use the compatible stable versions
-locked in `frontend/package-lock.json`; do not force incompatible peer versions.
+`frontend` owns the SvelteKit 3 / Svelte 5 / TypeScript sources (see
+`frontend/README.md`). `npm run build` produces `frontend/build` and installs
+`web/svelte`, which Go embeds. All three Dockerfiles build this frontend before
+Go. Some pages keep their JavaScript controllers as compiled modules; do not
+claim every template is native Svelte. Preserve API contracts, permissions,
+multi-server identity and data. Use the versions locked in
+`frontend/package-lock.json`; do not force incompatible peer versions.
 
 ## Canonical Stack
 
-- Language: Go 1.26+
+- Language: Go 1.27+ (see `go.mod`)
 - Server: Standard library `net/http` with `embed.FS`
-- Frontend: SvelteKit 3 / Svelte 5 / TypeScript, compiled page controllers, historical CSS and Chart.js; Go embeds `web/svelte`.
+- Frontend: SvelteKit 3 / Svelte 5 / TypeScript 7, compiled page controllers, CSS and Chart.js 4.6; Go embeds `web/svelte`.
 - Database: Dual driver support - PostgreSQL (`jackc/pgx/v5`) and SQLite (`modernc.org/sqlite`)
 - Schema Migrations: Embedded SQL scripts in `migrations/`
 - Auth: Custom session management, local admin bcrypt authentication, and OIDC Single Sign-On with PKCE

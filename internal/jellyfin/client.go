@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/maelmoreau21/jellytrack/internal/security"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/maelmoreau21/jellytrack/internal/security"
 )
 
 const pageSize = 200
@@ -189,7 +190,7 @@ func Authenticate(ctx context.Context, baseURL, username, password string) (Auth
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", `MediaBrowser Client="JellyTrack", Device="Server", DeviceId="JellyTrack-1", Version="3.3.0"`)
+	req.Header.Set("Authorization", `MediaBrowser Client="JellyTrack", Device="Server", DeviceId="JellyTrack-1", Version="3.4.0"`)
 	resp, err := security.ServerHTTPClient(12 * time.Second).Do(req)
 	if err != nil {
 		return AuthenticatedUser{}, err
@@ -240,11 +241,6 @@ func (c *Client) Sessions(ctx context.Context) ([]Session, error) {
 	return out, err
 }
 
-// Items iterates pages without retaining the entire Jellyfin library in memory.
-func (c *Client) Items(ctx context.Context, visit func(Item) error) error {
-	return c.ItemsSince(ctx, "", visit)
-}
-
 func (c *Client) ItemsSince(ctx context.Context, since string, visit func(Item) error) error {
 	return c.ItemsSinceInLibrary(ctx, since, "", visit)
 }
@@ -278,17 +274,6 @@ func (c *Client) ItemsSinceInLibrary(ctx context.Context, since, parent string, 
 		}
 	}
 	return fmt.Errorf("Jellyfin catalogue exceeds the synchronization enumeration limit")
-}
-
-// LibraryItemIDs enumerates authoritative membership, including nested episodes.
-// Refuse truncated catalogues rather than treating a partial response as complete.
-func (c *Client) LibraryItemIDs(ctx context.Context, libraryID string, visit func(string) error) error {
-	return c.LibraryItems(ctx, libraryID, func(item Item) error {
-		if item.ID != "" {
-			return visit(item.ID)
-		}
-		return nil
-	})
 }
 
 func (c *Client) LibraryItems(ctx context.Context, libraryID string, visit func(Item) error) error {
