@@ -2,13 +2,17 @@ package stats
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/maelmoreau21/jellytrack/internal/config"
 )
 
 // timeBounds is shared by dashboards and analytics so a selected period has the
-// same meaning everywhere. Custom end dates include the entire selected day.
+// same meaning everywhere. Days are calendar days in the zone of now, and custom
+// end dates include the entire selected day.
 func timeBounds(filter DashboardFilter, now time.Time) (start, end *time.Time, days int, err error) {
 	rangeName := strings.ToLower(strings.TrimSpace(filter.TimeRange))
 	days = filter.Days
@@ -19,16 +23,16 @@ func timeBounds(filter DashboardFilter, now time.Time) (start, end *time.Time, d
 	case "all":
 		return nil, nil, 0, nil
 	case "custom":
-		from, e := time.Parse("2006-01-02", filter.From)
+		from, e := time.ParseInLocation("2006-01-02", filter.From, now.Location())
 		if e != nil {
 			return nil, nil, 0, fmt.Errorf("invalid start date")
 		}
-		to, e := time.Parse("2006-01-02", filter.To)
+		to, e := time.ParseInLocation("2006-01-02", filter.To, now.Location())
 		if e != nil || to.Before(from) {
 			return nil, nil, 0, fmt.Errorf("invalid end date")
 		}
 		to = to.AddDate(0, 0, 1)
-		return &from, &to, int(to.Sub(from).Hours() / 24), nil
+		return &from, &to, int(math.Round(to.Sub(from).Hours() / 24)), nil
 	case "24h", "1d":
 		days = 1
 	case "1y":
@@ -41,9 +45,9 @@ func timeBounds(filter DashboardFilter, now time.Time) (start, end *time.Time, d
 			return nil, nil, 0, fmt.Errorf("invalid time range")
 		}
 	}
-	from := now.UTC().AddDate(0, 0, -days)
+	from := now.AddDate(0, 0, -days)
 	if days > 1 {
-		from = from.Truncate(24 * time.Hour)
+		from = time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, now.Location())
 	}
 	return &from, nil, days, nil
 }
@@ -72,11 +76,11 @@ func analyticsConditions(filter DashboardFilter, now time.Time) ([]string, []any
 	args := []any{}
 	if start != nil {
 		clauses = append(clauses, `p."startedAt" >= ?`)
-		args = append(args, start.Format(time.RFC3339Nano))
+		args = append(args, start.UTC().Format(time.RFC3339Nano))
 	}
 	if end != nil {
 		clauses = append(clauses, `p."startedAt" < ?`)
-		args = append(args, end.Format(time.RFC3339Nano))
+		args = append(args, end.UTC().Format(time.RFC3339Nano))
 	}
 	if clause := mediaTypeCondition(filter.MediaType, "m"); clause != "" {
 		clauses = append(clauses, clause)
@@ -113,6 +117,6 @@ func filterExclusionConditions(filter DashboardFilter) ([]string, []any) {
 // PlaybackConditions supplies the same period/media/server clauses to chart
 // drilldowns as their aggregate dataset. Aliases must be p (history), m (media).
 func PlaybackConditions(filter DashboardFilter) ([]string, []any, error) {
-	clauses, args, _, _, err := analyticsConditions(filter, time.Now().UTC())
+	clauses, args, _, _, err := analyticsConditions(filter, time.Now().In(config.Location()))
 	return clauses, args, err
 }

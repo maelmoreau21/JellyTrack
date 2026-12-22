@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/history"
 	"github.com/maelmoreau21/jellytrack/internal/media"
@@ -228,7 +229,8 @@ type playbackRawItem struct {
 
 // GetFullDashboard aggregates all necessary data for the comprehensive JellyTrack dashboard.
 func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter DashboardFilter) (FullDashboardResult, error) {
-	now := time.Now().UTC()
+	location := config.Location()
+	now := time.Now().In(location)
 	timeRange := strings.ToLower(strings.TrimSpace(filter.TimeRange))
 	if filter.Days <= 0 {
 		filter.Days = 7
@@ -294,11 +296,11 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 
 	if currentStart != nil {
 		whereClauses = append(whereClauses, `p."startedAt" >= ?`)
-		args = append(args, currentStart.Format(time.RFC3339Nano))
+		args = append(args, currentStart.UTC().Format(time.RFC3339Nano))
 	}
 	if currentEnd != nil {
 		whereClauses = append(whereClauses, `p."startedAt" < ?`)
-		args = append(args, currentEnd.Format(time.RFC3339Nano))
+		args = append(args, currentEnd.UTC().Format(time.RFC3339Nano))
 	}
 	whereClauses = append(whereClauses, extraClauses...)
 	args = append(args, extraArgs...)
@@ -413,15 +415,9 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 			&item.username, &item.jellyfinUserId,
 			&item.mediaType, &item.parentId,
 		); err == nil {
-			t, pErr := time.Parse(time.RFC3339Nano, startedStr)
-			if pErr != nil {
-				t, pErr = time.Parse("2006-01-02 15:04:05", startedStr)
-			}
-			if pErr != nil {
-				t, pErr = time.Parse(time.RFC3339, startedStr)
-			}
+			t, pErr := database.ParseTime(startedStr)
 			if pErr == nil {
-				item.startedAt = t.UTC()
+				item.startedAt = t.In(location)
 				totalPlays++
 				h := item
 
@@ -536,7 +532,7 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 			`p."startedAt" >= ?`,
 			`p."startedAt" < ?`,
 		}
-		prevArgs := []any{previousStart.Format(time.RFC3339Nano), previousEnd.Format(time.RFC3339Nano)}
+		prevArgs := []any{previousStart.UTC().Format(time.RFC3339Nano), previousEnd.UTC().Format(time.RFC3339Nano)}
 		prevWhere = append(prevWhere, extraClauses...)
 		prevArgs = append(prevArgs, extraArgs...)
 		if filter.MediaType != "" {
@@ -583,7 +579,7 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 	// 4. Today statistics
 	todayScope := filter
 	todayScope.TimeRange = "custom"
-	todayScope.From = now.UTC().Format("2006-01-02")
+	todayScope.From = now.Format("2006-01-02")
 	todayScope.To = todayScope.From
 	todayWhere, todayArgs, _, _, err := analyticsConditions(todayScope, now)
 	if err != nil {
@@ -630,7 +626,7 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 		if currentStreams > peakConcurrentStreams {
 			peakConcurrentStreams = currentStreams
 		}
-		k := getBucketKey(time.Unix(evt>>1, 0).UTC())
+		k := getBucketKey(time.Unix(evt>>1, 0).In(location))
 		if currentStreams > serverLoadMap[k] {
 			serverLoadMap[k] = currentStreams
 		}
@@ -695,7 +691,9 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 	for k, v := range platformMap {
 		platPairs = append(platPairs, pair{k, v})
 	}
-	sort.Slice(platPairs, func(i, j int) bool { return platPairs[i].v > platPairs[j].v })
+	sort.Slice(platPairs, func(i, j int) bool {
+		return platPairs[i].v > platPairs[j].v || platPairs[i].v == platPairs[j].v && platPairs[i].k < platPairs[j].k
+	})
 	if len(platPairs) > 8 {
 		platPairs = platPairs[:8]
 	}
@@ -771,7 +769,9 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 			Hours:          math.Round((float64(u.sec)/3600.0)*10) / 10,
 		})
 	}
-	sort.Slice(userList, func(i, j int) bool { return userList[i].Hours > userList[j].Hours })
+	sort.Slice(userList, func(i, j int) bool {
+		return userList[i].Hours > userList[j].Hours || userList[i].Hours == userList[j].Hours && userList[i].ID < userList[j].ID
+	})
 	if len(userList) > 5 {
 		userList = userList[:5]
 	}
@@ -797,8 +797,14 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 	heatmapFilter.TimeRange, heatmapFilter.From, heatmapFilter.To = "all", "", ""
 	heatmapWhere, heatmapArgs, _, _, _ := analyticsConditions(heatmapFilter, now)
 	heatmapWhere = append(heatmapWhere, history.ZappingClause("p"), excludedLibClause)
+	// Grouped by UTC hour in SQL, then attributed to the local calendar day. Zones
+	// that are not whole hours away from UTC need the minute.
+	precision := 13
+	if _, offset := now.Zone(); offset%3600 != 0 {
+		precision = 16
+	}
 	hmRows, hmErr := db.QueryContext(ctx, database.Bind(`
-		SELECT substr(CAST(p."startedAt" AS TEXT), 1, 10) AS dt,
+		SELECT substr(CAST(p."startedAt" AS TEXT), 1, `+strconv.Itoa(precision)+`) AS dt,
 		       CASE WHEN m."type"='Movie' THEN 'Movie'
 		            WHEN m."type" IN ('Series','Season','Episode') THEN 'Series'
 		            WHEN m."type" IN ('Audio','Track','MusicAlbum') THEN 'Audio'
@@ -815,7 +821,12 @@ func GetFullDashboard(ctx context.Context, db *sql.DB, driver string, filter Das
 		for hmRows.Next() {
 			var dt, lib string
 			var cnt int64
-			if hmRows.Scan(&dt, &lib, &cnt) == nil && len(dt) >= 10 {
+			if hmRows.Scan(&dt, &lib, &cnt) == nil && len(dt) >= precision {
+				at, err := time.Parse("2006-01-02 15:04"[:precision], strings.Replace(dt, "T", " ", 1))
+				if err != nil {
+					continue
+				}
+				dt = at.In(location).Format("2006-01-02")
 				if y, err := strconv.Atoi(dt[0:4]); err == nil {
 					yearSet[y] = true
 				}

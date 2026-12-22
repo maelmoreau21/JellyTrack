@@ -3,14 +3,14 @@
   import AboutIcon from './AboutIcon.svelte';
   let { i18n, locale, version }: AboutContext = $props();
   const text = (key: string, params: Record<string, string> = {}) => String(i18n.t('about.' + key, params));
-  const copy = (fr: string, en: string) => locale.startsWith('fr') ? fr : en;
+  const ui = (key: string) => String(i18n.t('ui.' + key));
   const features = $derived(i18n.t('about.featuresList'));
   const stack = $derived([
-    ['server', 'Go', '1.27', copy('Serveur HTTP natif et binaire autonome', 'Native HTTP server and standalone binary')],
-    ['palette', 'SvelteKit / Svelte', '5.61', copy('Interface compilée et embarquée dans le binaire', 'Compiled interface embedded in the binary')],
-    ['database', 'SQLite / PostgreSQL', '', copy('Stockage persistant et migrations SQL', 'Persistent storage and SQL migrations')],
-    ['chart', 'Chart.js', '4.6.3', copy('Bibliothèque de graphiques interactifs', 'Interactive chart library')],
-    ['shield', 'Go OIDC / Sessions', '3.22.0', copy('Authentification Jellyfin et OpenID Connect', 'Jellyfin and OpenID Connect authentication')],
+    ['server', 'Go', '1.27', ui('nativeHttpServerAndStandaloneBinary')],
+    ['palette', 'SvelteKit / Svelte', '5.61', ui('compiledInterfaceEmbeddedInTheBinary')],
+    ['database', 'SQLite / PostgreSQL', '', ui('persistentStorageAndSqlMigrations')],
+    ['chart', 'Chart.js', '4.6.3', ui('interactiveChartLibrary')],
+    ['shield', 'Go OIDC / Sessions', '3.22.0', ui('jellyfinAndOpenidConnectAuthentication')],
     ['clock', 'Go Scheduler', '', text('techCron')]
   ]);
 </script>
@@ -18,7 +18,7 @@
 <div class="about-historical">
   <header class="about-historical-heading">
     <div class="about-historical-brand"><img src="/assets/logo.svg" alt="Logo" width="48" height="48"><h1>JellyTrack</h1></div>
-    <p>{text('description')}</p><div class="about-historical-version">{text('version', { version: version || '3.4.0' })}</div>
+    <p>{text('description')}</p>{#if version}<div class="about-historical-version">{text('version', { version })}</div>{/if}
   </header>
   <section class="about-historical-card">
     <header><h2 class="about-heart"><AboutIcon name="heart" /><span>{text('features')}</span></h2></header>
@@ -42,9 +42,9 @@
     </div><p class="about-historical-credit">{text('openSourceNote')}</p></div>
   </section>
   <details class="about-historical-extras"><summary>{String(i18n.t('nav.goExtras'))}</summary><ul>
-    <li>{copy('Exécution autonome : aucun service Node.js ni gestionnaire npm requis au runtime.', 'Standalone execution: no Node.js service or npm manager required at runtime.')}</li>
-    <li>{copy('Choix du stockage SQLite ou PostgreSQL, avec migrations automatiques.', 'SQLite or PostgreSQL storage with automatic migrations.')}</li>
-    <li>{copy('Sessions sécurisées, protections CSRF et SSRF, et OpenID Connect.', 'Secure sessions, CSRF and SSRF protections, and OpenID Connect.')}</li>
-    <li>{copy('Dix langues disponibles : FR, EN, DE, ES, IT, NL, PL, PT-BR, RU et ZH.', 'Ten available languages: FR, EN, DE, ES, IT, NL, PL, PT-BR, RU and ZH.')}</li>
+    <li>{ui('standaloneExecutionNoNodeJsServiceOr')}</li>
+    <li>{ui('sqliteOrPostgresqlStorageWithAutomaticMigrations')}</li>
+    <li>{ui('secureSessionsCsrfAndSsrfProtectionsAnd')}</li>
+    <li>{ui('tenAvailableLanguagesFrEnDeEs')}</li>
   </ul></details>
 </div>

@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -243,7 +244,7 @@ func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?error=OAuthCallback", http.StatusSeeOther)
 		return
 	}
-	username := oidcProfileName(rawClaims)
+	username := oidcAccountName(rawClaims)
 	if username == "" {
 		clearFlow()
 		slog.Warn("OIDC missing username claim in token")
@@ -286,7 +287,7 @@ func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 
 	if role == "" {
 		clearFlow()
-		ip := requestip.ClientIP(r.RemoteAddr, map[string]string{"X-Forwarded-For": r.Header.Get("X-Forwarded-For"), "X-Real-IP": r.Header.Get("X-Real-IP")})
+		ip := requestip.FromRequest(r)
 		_ = security.LogAudit(r.Context(), m.db, m.driver, "SSO Login Denied (Unauthorized Group)", nil, &username, nil, &ip, map[string]any{
 			"userGroups":         groups,
 			"requiredUserGroup":  cfg.userGroup,
@@ -310,11 +311,23 @@ func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	if policyErr != nil {
 		clearFlow()
 		slog.Warn("OIDC account reconciliation failed", "username", username, "error", policyErr)
-		http.Redirect(w, r, "/login?error=AccessDenied", http.StatusSeeOther)
+		code := "AccessDenied"
+		if errors.Is(policyErr, errSSOProvider) {
+			code = "SSOProviderRefused"
+		} else if errors.Is(policyErr, errServerUnreachable) {
+			code = "ServerUnavailable"
+		}
+		http.Redirect(w, r, "/login?error="+code, http.StatusSeeOther)
 		return
 	}
+	// Administrator rights must not follow a display name the user can edit.
+	proven := oidcIdentityProven(rawClaims, account)
 	if cfg.adminGroup == "" && cfg.userGroup == "" && account.Policy.IsAdministrator {
-		role = "admin"
+		if proven {
+			role = "admin"
+		} else {
+			slog.Warn("OIDC administrator rights withheld: account matched by an editable profile claim; set OIDC_ADMIN_GROUP or OIDC_USERNAME_CLAIM", "username", account.Name)
+		}
 	}
 	oidcAdminGroup := ""
 	if role == "admin" && cfg.adminGroup != "" {
@@ -325,7 +338,7 @@ func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	} else if role == "admin" {
 		role = "server_admin"
 	}
-	if globalIdentityAllowed(resolvedServerID, account.ID) {
+	if proven && globalIdentityAllowed(resolvedServerID, account.ID) {
 		role = "super_admin"
 	}
 	username, resolvedJfID := account.Name, account.ID
@@ -342,7 +355,7 @@ func (m *Manager) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := requestip.ClientIP(r.RemoteAddr, map[string]string{"X-Forwarded-For": r.Header.Get("X-Forwarded-For"), "X-Real-IP": r.Header.Get("X-Real-IP")})
+	ip := requestip.FromRequest(r)
 	_ = security.LogAudit(r.Context(), m.db, m.driver, "SSO Login successful", &resolvedJfID, &username, nil, &ip, map[string]any{
 		"isAdmin":  role == "super_admin",
 		"groups":   groups,
@@ -713,7 +726,8 @@ func (m *Manager) authProviders(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) login(w http.ResponseWriter, r *http.Request) {
-	key := requestip.ClientIP(r.RemoteAddr, map[string]string{"X-Forwarded-For": r.Header.Get("X-Forwarded-For"), "X-Real-IP": r.Header.Get("X-Real-IP")})
+	ip := requestip.FromRequest(r)
+	key := requestip.RateLimitKey(ip)
 	loginMu.Lock()
 	bucket := loginAttempts[key]
 	now := time.Now()
@@ -758,7 +772,7 @@ func (m *Manager) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]string{"error": "Définissez un secret de session d’au moins 32 caractères."})
 		return
 	}
-	if !sameOrigin(r) {
+	if !SameOrigin(r) {
 		writeJSON(w, 403, map[string]string{"error": "Origine refusée."})
 		return
 	}
@@ -782,7 +796,7 @@ func (m *Manager) login(w http.ResponseWriter, r *http.Request) {
 		delete(loginAttempts, key)
 		loginMu.Unlock()
 		localAdminID := "local-admin"
-		_ = security.LogAudit(r.Context(), m.db, m.driver, "Local Admin login successful", &localAdminID, &m.username, nil, &key, map[string]any{"authType": "local-admin"})
+		_ = security.LogAudit(r.Context(), m.db, m.driver, "Local Admin login successful", &localAdminID, &m.username, nil, &ip, map[string]any{"authType": "local-admin"})
 		isPrim := true
 		writeJSON(w, 200, Principal{
 			Username:            m.username,
@@ -954,7 +968,7 @@ func (m *Manager) login(w http.ResponseWriter, r *http.Request) {
 			_ = m.upsertUser(r.Context(), stableUID, srvID, authUser.ID, authUser.Name, nowIso)
 		}
 
-		_ = security.LogAudit(r.Context(), m.db, m.driver, "Login successful", &authUser.ID, &authUser.Name, nil, &key, map[string]any{
+		_ = security.LogAudit(r.Context(), m.db, m.driver, "Login successful", &authUser.ID, &authUser.Name, nil, &ip, map[string]any{
 			"server":    authCandidate.name,
 			"isPrimary": authCandidate.isPrimary,
 		})
@@ -972,7 +986,7 @@ func (m *Manager) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = security.LogAudit(r.Context(), m.db, m.driver, "Login failed", nil, &input.Username, nil, &key, map[string]any{"reason": "bad_credentials"})
+	_ = security.LogAudit(r.Context(), m.db, m.driver, "Login failed", nil, &input.Username, nil, &ip, map[string]any{"reason": "bad_credentials"})
 	writeJSON(w, 401, map[string]string{"error": "Identifiants invalides."})
 }
 
@@ -1096,10 +1110,13 @@ func (m *Manager) authenticate(r *http.Request) (Principal, bool) {
 
 	// Check if global sessions revocation occurred after this session's creation
 	var revokedAt sql.NullString
-	_ = m.db.QueryRowContext(r.Context(), database.Bind(`SELECT "authSessionsRevokedAt" FROM "GlobalSettings" WHERE "id"='global'`, m.driver)).Scan(&revokedAt)
+	if err := m.db.QueryRowContext(r.Context(), database.Bind(`SELECT "authSessionsRevokedAt" FROM "GlobalSettings" WHERE "id"='global'`, m.driver)).Scan(&revokedAt); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// Never accept a session whose revocation cannot be checked.
+		return Principal{}, false
+	}
 	if revokedAt.Valid && revokedAt.String != "" {
-		if rTime, rErr := parseTimeFlex(revokedAt.String); rErr == nil {
-			if cTime, cErr := parseTimeFlex(createdAt); cErr == nil {
+		if rTime, rErr := database.ParseTime(revokedAt.String); rErr == nil {
+			if cTime, cErr := database.ParseTime(createdAt); cErr == nil {
 				if cTime.Before(rTime) {
 					// Session was revoked
 					_, _ = m.db.ExecContext(r.Context(), database.Bind(`DELETE FROM "AuthSession" WHERE "id"=?`, m.driver), id)
@@ -1182,7 +1199,7 @@ func (m *Manager) csrf(id string) string {
 func (m *Manager) checkCSRF(r *http.Request, p Principal) bool {
 	given := r.Header.Get("X-CSRF-Token")
 	want := m.csrf(p.sessionID)
-	return len(given) == len(want) && subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1 && sameOrigin(r)
+	return len(given) == len(want) && subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1 && SameOrigin(r)
 }
 
 func extractOrigin(raw string) string {
@@ -1201,7 +1218,9 @@ func extractOrigin(raw string) string {
 	return strings.ToLower(scheme + "://" + u.Host)
 }
 
-func sameOrigin(r *http.Request) bool {
+// SameOrigin is the only origin check of the application: X-Forwarded-Host is
+// ignored unless the peer is a trusted proxy.
+func SameOrigin(r *http.Request) bool {
 	originHeader := r.Header.Get("Origin")
 	if originHeader == "" {
 		originHeader = r.Header.Get("Referer")
@@ -1303,21 +1322,4 @@ func strongPassword(username, password string) bool {
 		}
 	}
 	return classes >= 3
-}
-
-func parseTimeFlex(s string) (time.Time, error) {
-	formats := []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02 15:04:05.999999999-07:00",
-		"2006-01-02 15:04:05.999999999",
-		"2006-01-02 15:04:05",
-		"2006-01-02T15:04:05",
-	}
-	for _, f := range formats {
-		if t, err := time.Parse(f, s); err == nil {
-			return t, nil
-		}
-	}
-	return time.Parse(time.RFC3339, s)
 }

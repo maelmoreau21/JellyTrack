@@ -198,7 +198,9 @@ docker compose -f docker-compose.sqlite.yml logs -f JellyTrack
 ```
 
 Open `http://localhost:3000` (port set by `APP_PORT` and `PORT`). Behind a
-reverse proxy, set `JELLYTRACK_URL` to the public HTTPS address.
+reverse proxy, set `JELLYTRACK_URL` to the public HTTPS address, plus
+`TRUST_PROXY_HEADERS=true` and `TRUSTED_PROXY_CIDRS` (the proxy address ranges)
+so the login limit and the audit log see real client addresses.
 
 After replacing media files in Jellyfin, run a full sync once: see
 [Catalog and history after a file replacement](docs/CATALOG_RECONCILIATION.md).
@@ -235,12 +237,16 @@ the key private. Source and troubleshooting:
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `POSTGRES_*` / `DB_*` | Alternative PostgreSQL connection parameters. |
 | `JELLYFIN_WEBHOOK_SECRET` / `PLUGIN_KEY_PEPPER` | Secrets for the plugin integration. |
+| `PLUGIN_KEY_PREVIOUS_PEPPERS` | Former peppers, comma separated, still accepted after a pepper change. |
+| `PLUGIN_KEY_ENFORCE_EXPIRY` | `false` (default). `true` refuses the plugin key after its expiry date: collection stops until you rotate it. |
 | `OIDC_*` | Optional OpenID Connect single sign-on (see below). |
 | `JELLYTRACK_LOCAL_ADMIN_USER`, `JELLYTRACK_LOCAL_ADMIN_PASSWORD` | Optional local recovery administrator. |
 | `BACKUP_ENCRYPTION_KEY` | Enables encrypted `.jtb` backups that keep server credentials. Without it, ZIP backups omit secrets. |
-| `PORT`, `APP_PORT`, `TZ` | Application port, published port, timezone. |
+| `PORT`, `APP_PORT`, `TZ` | Application port, published port, timezone of the charts and planned tasks. |
 | `GOMEMLIMIT` | Soft Go heap target, `192MiB` in the images. Raise it to match a larger container memory limit. |
 | `PUID`, `PGID` | Container user/group. Volumes must be writable by that identity. |
+| `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_CIDRS` | Read client addresses from `X-Forwarded-For`, only when the peer is in these ranges. Off by default. |
+| `TRUSTED_PROXY_HOPS` | Optional fixed number of proxies before the one connecting to JellyTrack (`0` = a single proxy). Leave unset to use the ranges. |
 | `PQ_STRICT` | `true` (default): every TLS peer must negotiate post-quantum ML-KEM. |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | Optional native HTTPS. Leave empty behind a reverse proxy. |
 | `REQUIRE_TLS_UPSTREAM` | `true` (default): refuse `http://` Jellyfin URLs that resolve to a public address. |
@@ -267,8 +273,8 @@ refusal on the primary server never falls through to another server.
 
 SSO is configured **only** through environment variables: `OIDC_ENABLED`,
 `OIDC_ISSUER` (aliases `OIDC_URL`, `AUTHENTIK_URL`, `JELLYTRACK_AUTHENTIK_URL`),
-`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_USER_GROUP`, `OIDC_ADMIN_GROUP`
-and `OIDC_AUTO_REDIRECT` (alias `OIDC_AUTO_LOGIN`). Restart the container after
+`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_USER_GROUP`, `OIDC_ADMIN_GROUP`,
+`OIDC_USERNAME_CLAIM` and `OIDC_AUTO_REDIRECT` (alias `OIDC_AUTO_LOGIN`). Restart the container after
 changing them. Register this callback with your provider:
 
 ```text
@@ -293,15 +299,14 @@ With both groups empty, the verified Jellyfin `Policy.IsAdministrator` sets the
 SSO role. When a group is set, token groups decide access and role; being a
 Jellyfin administrator does not bypass them.
 
-The identity provider must issue an RS256-signed ID token with the stable `sub`
-and two administrator-controlled claims:
+The identity provider must issue an RS256-signed ID token with the stable `sub`.
+The safest setup also sends two administrator-controlled claims:
 
 - `jellyfin_server_id`: JellyTrack's internal server ID (`Server.id`), **not**
   Jellyfin's server ID.
 - `jellyfin_user_id`: the Jellyfin user UUID of that account.
 
-No username or email matching is used. Users must not be able to edit these
-claims. With Authentik, one safe mapping is an administrator-maintained
+Users must not be able to edit these claims. With Authentik, one safe mapping is an administrator-maintained
 dictionary keyed by the immutable user primary key:
 
 ```python
@@ -316,9 +321,22 @@ return links.get(str(request.user.pk), {})
 ```
 
 Add it as a scope mapping on scope `profile` and include the claims in the ID
-token. Unmapped identities are refused. See Authentik's
+token. See Authentik's
 [property mappings](https://docs.goauthentik.io/add-secure-apps/providers/property-mappings/)
 and [OIDC provider](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/) guides.
+
+Without these two claims, JellyTrack looks for the Jellyfin account with the same
+name. It reads `name` first, then `preferred_username`, `username`, `nickname`,
+`email` and `sub`. Many providers let users edit their display name, so an account
+found **only** that way never receives administrator rights, neither from Jellyfin
+nor from `JELLYTRACK_SUPER_ADMIN_IDENTITIES`. To keep them, use one of:
+
+- `OIDC_ADMIN_GROUP`: administrators come from a provider group;
+- `OIDC_USERNAME_CLAIM=preferred_username` (recommended): only the login name is
+  used, which also prevents a user from taking another user's display name;
+- `OIDC_USERNAME_CLAIM=name`: only if users cannot edit their name at the provider.
+
+The chosen claim must be in the ID token; there is no fallback to another claim.
 
 Sessions keep the verified identity and are not rechecked on each request:
 revoke all sessions in the security settings after changing account ownership,

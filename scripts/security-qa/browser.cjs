@@ -39,7 +39,7 @@ function seed(script, ...args) { execFileSync(process.env.PYTHON || 'python', ['
     for (let i = 0; i < 100; i++) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }
     seed(`db.execute('INSERT INTO "Server"("id","jellyfinServerId","name","url","jellyfinApiKey","allowAuthFallback") VALUES(?,?,?,?,?,TRUE) ON CONFLICT("id") DO UPDATE SET "url"=excluded."url", "jellyfinApiKey"=excluded."jellyfinApiKey"',("qa1","jfqa1","One",sys.argv[2],"fixture-key")); db.execute('INSERT INTO "Server"("id","jellyfinServerId","name","url","jellyfinApiKey","allowAuthFallback") VALUES(?,?,?,?,?,TRUE)',("qa2","jfqa2","Two",sys.argv[3],"fixture-key")); db.execute('INSERT INTO "GlobalSettings"("id","wrappedVisible","wrappedPeriodEnabled") VALUES(?,TRUE,FALSE) ON CONFLICT("id") DO UPDATE SET "wrappedVisible"=TRUE,"wrappedPeriodEnabled"=FALSE',("global",))`, first.url, second.url);
     browser = await chromium.launch({ headless: true });
-    const contexts = await Promise.all([browser.newContext({ baseURL: base }), browser.newContext({ baseURL: base })]);
+    const contexts = await Promise.all([browser.newContext({ baseURL: base, locale: 'fr-FR' }), browser.newContext({ baseURL: base, locale: 'fr-FR' })]);
     const pages = await Promise.all(contexts.map(context => context.newPage()));
     for (const page of pages) page.on('pageerror', error => errors.push(error.message));
     let chartOnLogin = false; pages[0].on('request', request => { if (request.url().includes('chart.min') && new URL(pages[0].url()).pathname === '/login') chartOnLogin = true; });
@@ -62,7 +62,7 @@ function seed(script, ...args) { execFileSync(process.env.PYTHON || 'python', ['
     const personal = await contexts[0].request.get('/api/me/wrapped?year=2025').then(response => response.json()); check('unlink immediately changes aggregate', personal.totalSeconds === 3600);
     disabled = true; check('legacy Wrapped respects provider revocation', (await contexts[0].request.get('/api/wrapped/me?year=2025')).status() === 403);
     disabled = false;
-    const admin = await browser.newContext({ baseURL: base });
+    const admin = await browser.newContext({ baseURL: base, locale: 'fr-FR' });
     const login = await admin.request.post('/api/auth/login', { headers: { Origin: base }, data: { username: 'qa-admin', password: 'Fixture-admin-password-42!' } });
     const identity = await login.json(); if (!login.ok() || identity.role !== 'super_admin') console.error({ status: login.status(), role: identity.role, error: identity.error }); check('local administrator remains global', login.ok() && identity.role === 'super_admin');
     check('authorized administrator can use pprof', (await admin.request.get('/debug/pprof/heap?debug=1')).status() === 200);

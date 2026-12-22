@@ -45,7 +45,7 @@
               <option value="all">{t('timeRange.allTime')}</option>
               <option value="custom">{t('timeRange.custom')}</option>
               <option value="90d">{t('timeRange.90d') || '90j'}</option>
-              <option value="365d">{locale === 'en' ? '1 year' : '1 an'}</option>
+              <option value="365d">{t('timeRange.365d')}</option>
             </select>
             <div class="time-pills-bar hidden" id="dash-time-range">
               <button class="time-pill-btn" data-range="1d">24h</button>
@@ -56,7 +56,7 @@
               <button class="time-pill-btn" data-range="all">{t('common.all') || 'Tout'}</button>
               <button class="time-pill-btn" data-range="custom">{t('timeRange.custom') || 'Dates personnalisées'}</button>
             </div>
-            <button class="btn btn-secondary btn-sm" id="btn-refresh-dashboard" title="Rafraîchir les données">
+            <button class="btn btn-secondary btn-sm" id="btn-refresh-dashboard" title={String(t('ui.refreshData'))}>
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
             </button>
           </div>

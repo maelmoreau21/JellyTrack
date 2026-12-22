@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/auth"
 	"github.com/maelmoreau21/jellytrack/internal/backup"
 	"github.com/maelmoreau21/jellytrack/internal/jellyfin"
 	"github.com/maelmoreau21/jellytrack/internal/security"
@@ -83,7 +84,7 @@ func (h *Handler) repairLibraryNames(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("library repair failed", "status", status, "error", message)
 		jsonError(w, status, message)
 	}
-	if !sameOrigin(r) {
+	if !auth.SameOrigin(r) {
 		fail(403, "Origine refusée.")
 		return
 	}
@@ -98,7 +99,7 @@ func (h *Handler) repairLibraryNames(w http.ResponseWriter, r *http.Request) {
 	defer h.libraryRepairMu.Unlock()
 	// The global server deadline is 30s; this manually launched operation is
 	// bounded separately and may need to enumerate large remote libraries.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
+	allowLongRequest(w)
 	started := time.Now()
 	slog.Info("library repair started")
 	defer func() { slog.Info("library repair request finished", "elapsed", time.Since(started).String()) }()
@@ -134,7 +135,7 @@ func (h *Handler) repairLibraryNames(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slog.Info("library repair completed", "media_repaired", repaired, "resolutions_repaired", resolutionsRepaired, "unresolved_media", unresolved)
-	_ = security.LogAudit(ctx, h.db, h.driver, "library_names.repair", nil, nil, nil, nil, map[string]any{"repaired": repaired, "serverIdentitiesRepaired": len(identities), "unresolved": unresolved, "backup": name})
+	h.audit(r, "library_names.repair", "", map[string]any{"repaired": repaired, "serverIdentitiesRepaired": len(identities), "unresolved": unresolved, "backup": name})
 	jsonResponse(w, 200, map[string]any{"success": true, "repaired": repaired, "resolutionsRepaired": resolutionsRepaired, "serverIdentitiesRepaired": len(identities), "unresolved": unresolved, "unresolvedSamples": repairDiagnosticSamples(diagnostics), "backup": name, "backupSHA256": checksum, "backupURL": "/api/admin/library-repair-backup/" + name, "message": fmt.Sprintf("Réparation terminée : %d média(s) remis à jour, %d résolution(s) complétée(s), %d identifiant(s) de serveur importé corrigé(s), %d média(s) sans correspondance certaine conservé(s). Historique conservé. Sauvegarde : %s", repaired, resolutionsRepaired, len(identities), unresolved, name)})
 }
 

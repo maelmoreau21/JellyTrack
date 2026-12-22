@@ -53,7 +53,6 @@
   onMount(() => {
     locale = context.State.locale;
     dark = context.Theme.isDark();
-    context.StreamsPoller.stop();
     document.body.classList.add('is-auth-page');
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -70,6 +69,8 @@
         const messages: Record<string, string> = {
           AccessDeniedGroup: t('login.unauthorizedGroup', 'Accès refusé : groupe non autorisé.'),
           AccessDenied: t('login.unauthorizedGroup', 'Accès refusé.'),
+          SSOProviderRefused: t('ui.thisAccountSignsInWithIts', ''),
+          ServerUnavailable: t('ui.theJellyfinServerDoesNotRespond', ''),
           OAuthSignin: t('login.ssoError', 'Erreur lors de la connexion SSO.'),
           OAuthCallback: t('login.ssoError', 'Erreur lors du retour SSO.'),
           OAuthCreateAccount: t('login.ssoError', 'Erreur lors du compte SSO.'),
@@ -116,7 +117,7 @@
             {#if options.jellyfin !== false || options.localAdmin}<div class="auth-divider" style="margin-bottom: 1.25rem;"><div class="auth-divider-line"></div><div class="auth-divider-text">{t('common.or', 'OU')}</div><div class="auth-divider-line"></div></div>{/if}
           {/if}
           {#if options.jellyfin !== false || options.localAdmin}
-            {#if (options.servers || []).length > 1}<label class="auth-label" for="login-server">Serveur Jellyfin</label><select id="login-server" class="form-input" bind:value={serverId}><option value="">Automatique</option>{#each options.servers || [] as server}<option value={server.id}>{server.name}</option>{/each}</select>{/if}
+            {#if (options.servers || []).length > 1}<label class="auth-label" for="login-server">{t('ui.jellyfinServer', '')}</label><select id="login-server" class="form-input" bind:value={serverId}><option value="">{t('ui.automatic', '')}</option>{#each options.servers || [] as server}<option value={server.id}>{server.name}</option>{/each}</select>{/if}
             <form id="form-login-local" class="auth-form" onsubmit={submit}>
               <div class="auth-input-group"><label class="auth-label" for="login-username">{t('login.username', "Nom d'utilisateur")}</label><div class="auth-input-wrapper"><svg class="auth-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><input type="text" class="auth-input-field" id="login-username" required bind:value={username} autocomplete="username" placeholder={options.jellyfin !== false ? 'Jellyfin' : 'Admin'}></div></div>
               <div class="auth-input-group"><label class="auth-label" for="login-password">{t('login.password', 'Mot de passe')}</label><div class="auth-input-wrapper"><svg class="auth-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><input type="password" class="auth-input-field" id="login-password" required bind:value={password} placeholder="••••••••"></div></div>
@@ -128,8 +129,8 @@
       {/if}
     </div>
     <div class="auth-controls-container">
-      <div class="auth-controls-bottom"><details class="auth-language-picker"><summary aria-label="Langue"><img class="nav-flag" src="/assets/flags/{country(selectedLanguage[0])}.png" alt=""><span>{selectedLanguage[1]}</span>{@html context.icon('down')}</summary><div class="auth-language-options">{#each languages as [code, label]}<button type="button" data-login-locale={code} aria-current={code === locale} onclick={() => changeLocale(code)}><img class="nav-flag" src="/assets/flags/{country(code)}.png" alt=""><span>{label}</span></button>{/each}</div></details></div>
-      <button type="button" id="login-theme-card" class="auth-theme-card" aria-label={dark ? 'Passer en mode clair' : 'Passer en mode sombre'} onclick={toggleTheme}><div class="auth-theme-icon-box">{@html context.icon(dark ? 'sun' : 'moon')}</div><div class="auth-theme-text"><div class="auth-theme-label">{t('common.theme', 'THÈME')}</div><div class="auth-theme-value">{dark ? t('common.themeDark', 'Sombre') : t('common.themeLight', 'Clair')}</div></div></button>
+      <div class="auth-controls-bottom"><details class="auth-language-picker"><summary aria-label={t('ui.language', 'Langue')}><img class="nav-flag" src="/assets/flags/{country(selectedLanguage[0])}.png" alt=""><span>{selectedLanguage[1]}</span>{@html context.icon('down')}</summary><div class="auth-language-options">{#each languages as [code, label]}<button type="button" data-login-locale={code} aria-current={code === locale} onclick={() => changeLocale(code)}><img class="nav-flag" src="/assets/flags/{country(code)}.png" alt=""><span>{label}</span></button>{/each}</div></details></div>
+      <button type="button" id="login-theme-card" class="auth-theme-card" aria-label={dark ? t('ui.switchToLightMode', '') : t('ui.switchToDarkMode', '')} onclick={toggleTheme}><div class="auth-theme-icon-box">{@html context.icon(dark ? 'sun' : 'moon')}</div><div class="auth-theme-text"><div class="auth-theme-label">{t('common.theme', 'THÈME')}</div><div class="auth-theme-value">{dark ? t('common.themeDark', 'Sombre') : t('common.themeLight', 'Clair')}</div></div></button>
     </div>
   </div>
 </div>

@@ -199,10 +199,7 @@ func (h *Handler) historyAlerts(r *http.Request, items []map[string]any) (int, [
 				rows.Close()
 				return 0, nil, err
 			}
-			timestamp, _ := time.Parse(time.RFC3339Nano, first)
-			if timestamp.IsZero() {
-				timestamp, _ = time.Parse("2006-01-02 15:04:05", first)
-			}
+			timestamp, _ := database.ParseTime(first)
 			countries[user+":"+country] = timestamp
 		}
 		err = rows.Err()
@@ -265,7 +262,9 @@ func (h *Handler) historyAlerts(r *http.Request, items []map[string]any) (int, [
 	for ip, count := range hot {
 		top = append(top, map[string]any{"ipAddress": ip, "attempts": count})
 	}
-	sort.Slice(top, func(i, j int) bool { return top[i]["attempts"].(int) > top[j]["attempts"].(int) })
+	sort.Slice(top, func(i, j int) bool {
+		return top[i]["attempts"].(int) > top[j]["attempts"].(int) || top[i]["attempts"] == top[j]["attempts"] && top[i]["ipAddress"].(string) < top[j]["ipAddress"].(string)
+	})
 	if len(top) > 3 {
 		top = top[:3]
 	}

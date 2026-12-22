@@ -165,7 +165,9 @@ func (h *Handler) recoveredServerPluginKey(w http.ResponseWriter, r *http.Reques
 			jsonError(w, 500, "Impossible de lire la clé.")
 			return
 		}
+		h.audit(r, "plugin.key.generated", "", nil)
 	}
+	h.audit(r, "plugin.key.scoped_issued", name, map[string]any{"jellyfinServerId": jid})
 	mac := hmac.New(sha256.New, []byte(current.String))
 	mac.Write([]byte("JellyTrack scoped plugin key v1"))
 	mac.Write([]byte{0})
@@ -208,6 +210,7 @@ func (h *Handler) recoveredRotatePluginKey(w http.ResponseWriter, r *http.Reques
 		jsonError(w, 500, "Impossible de renouveler la clé.")
 		return
 	}
+	h.audit(r, "plugin.key.rotated", "", nil)
 	var created, expires, grace sql.NullString
 	if err = h.db.QueryRowContext(r.Context(), `SELECT "pluginKeyCreatedAt","pluginKeyExpiresAt","pluginPreviousApiKeyExpiresAt" FROM "GlobalSettings" WHERE "id"='global'`).Scan(&created, &expires, &grace); err != nil {
 		jsonError(w, 500, "Impossible de lire les métadonnées.")

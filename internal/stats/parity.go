@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/history"
 	"github.com/maelmoreau21/jellytrack/internal/media"
@@ -158,7 +159,7 @@ func GetCumulativeCompletion(ctx context.Context, db *sql.DB, driver string, fil
 }
 
 func getCumulativeCompletion(ctx context.Context, db *sql.DB, driver string, filter DashboardFilter, zapping bool) ([]CompletionEntry, error) {
-	clauses, args, _, _, err := analyticsConditions(filter, time.Now().UTC())
+	clauses, args, _, _, err := analyticsConditions(filter, time.Now().In(config.Location()))
 	if err != nil {
 		return nil, err
 	}

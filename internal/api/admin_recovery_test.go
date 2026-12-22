@@ -29,7 +29,7 @@ func TestRecoveredPluginProbeUsesRealReceiverAndRejectsBadKey(t *testing.T) {
 		status int
 	}{{`{"action":"test_connection"}`, true, 200}, {`{"action":"force_heartbeat","apiKey":"incorrect"}`, false, 401}} {
 		w := httptest.NewRecorder()
-		handler.recoveredPluginHealth(w, httptest.NewRequest("POST", "/api/admin/plugin/health", strings.NewReader(tc.body)))
+		handler.adminPluginHealth(w, httptest.NewRequest("POST", "/api/admin/plugin/health", strings.NewReader(tc.body)))
 		var result struct {
 			OK     bool `json:"ok"`
 			Status int  `json:"status"`
@@ -55,7 +55,7 @@ func TestRecoveredPluginProbeUsesRealReceiverAndRejectsBadKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	handler.recoveredPluginHealth(w, httptest.NewRequest("POST", "/api/admin/plugin/health", strings.NewReader(`{"action":"force_heartbeat","apiKey":"valid-admin-test-key"}`)))
+	handler.adminPluginHealth(w, httptest.NewRequest("POST", "/api/admin/plugin/health", strings.NewReader(`{"action":"force_heartbeat","apiKey":"valid-admin-test-key"}`)))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":true`) {
 		t.Fatalf("valid heartbeat rejected: %d %s", w.Code, w.Body)
 	}
@@ -85,12 +85,12 @@ func TestRecoveredPluginProbeHonorsHTTP200FailureAndMissingHandler(t *testing.T)
 		jsonResponse(w, 200, map[string]any{"ok": false, "error": "receiver failed"})
 	}))
 	w := httptest.NewRecorder()
-	h.recoveredPluginHealth(w, httptest.NewRequest("POST", "/api/admin/plugin/health", strings.NewReader(`{"action":"test_connection"}`)))
+	h.adminPluginHealth(w, httptest.NewRequest("POST", "/api/admin/plugin/health", strings.NewReader(`{"action":"test_connection"}`)))
 	if !strings.Contains(w.Body.String(), `"ok":false`) {
 		t.Fatal(w.Body.String())
 	}
 	w = httptest.NewRecorder()
-	New(db, "sqlite").recoveredPluginHealth(w, httptest.NewRequest("POST", "/api/admin/plugin/health", strings.NewReader(`{"action":"test_connection"}`)))
+	New(db, "sqlite").adminPluginHealth(w, httptest.NewRequest("POST", "/api/admin/plugin/health", strings.NewReader(`{"action":"test_connection"}`)))
 	if w.Code != 503 {
 		t.Fatalf("missing handler: %d %s", w.Code, w.Body)
 	}
@@ -167,7 +167,7 @@ func TestRecoveredCleanupUsesDateAddedAndKeepsServerScope(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	New(db, "sqlite").recoveredCleanup(w, httptest.NewRequest("GET", "/api/admin/cleanup", nil))
+	New(db, "sqlite").adminCleanup(w, httptest.NewRequest("GET", "/api/admin/cleanup", nil))
 	var result struct {
 		Ghosts         []recoveredMedia `json:"ghostMedia"`
 		Size           int64            `json:"totalRecoverableSizeBytes"`
@@ -191,7 +191,7 @@ func TestRecoveredHealthHasRealAnomaliesAndNoFabricatedPoll(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	New(db, "sqlite").recoveredAdminHealth(w, httptest.NewRequest("GET", "/api/admin/health", nil))
+	New(db, "sqlite").adminHealth(w, httptest.NewRequest("GET", "/api/admin/health", nil))
 	var result struct {
 		Alerts   []map[string]any          `json:"securityAlerts"`
 		Orphans  []map[string]any          `json:"orphanPlaybacks"`

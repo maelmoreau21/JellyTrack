@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/auth"
 	"github.com/maelmoreau21/jellytrack/internal/backup"
 	"github.com/maelmoreau21/jellytrack/internal/cleanup"
 	"github.com/maelmoreau21/jellytrack/internal/database"
@@ -125,11 +126,28 @@ func (r *Runner) Start(ctx context.Context) {
 			r.logger.Info("telemetry retention completed", "deleted_events", deletedTel)
 		}
 
+		if purged, err := cleanup.PurgeExpired(ctx, r.db, r.driver); err != nil {
+			r.logger.Error("expired records purge failed", "error", err)
+		} else {
+			r.logger.Info("expired records purge completed", "deleted_rows", purged)
+		}
+
 		if err := database.Optimize(ctx, r.db, r.driver); err != nil {
 			r.logger.Error("database optimize failed", "error", err)
 		}
 	})
 	r.startTask(ctx, 24*time.Hour, "log retention", r.runLogRetention)
+
+	// Accounts disabled in Jellyfin must not keep a session for up to 30 days.
+	r.startTask(ctx, 5*time.Minute, "session check", func(ctx context.Context) {
+		revoked, err := auth.RevokeStaleSessions(ctx, r.db, r.driver)
+		if err != nil {
+			r.logger.Warn("session check incomplete", "error", err)
+		}
+		if revoked > 0 {
+			r.logger.Info("sessions of disabled Jellyfin accounts closed", "sessions", revoked)
+		}
+	})
 }
 
 // Stop gracefully stops all scheduled tasks and waits for ongoing jobs to complete.
@@ -167,7 +185,9 @@ func (r *Runner) startTask(ctx context.Context, interval time.Duration, name str
 				if !planningDue(minute, name, planning, interval) {
 					continue
 				}
-				r.logger.Info("executing scheduled task", "task", name)
+				if interval >= time.Hour {
+					r.logger.Info("executing scheduled task", "task", name)
+				}
 				task(ctx)
 			}
 		}

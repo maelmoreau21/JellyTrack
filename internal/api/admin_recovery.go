@@ -35,20 +35,8 @@ func adminRecoveryBind(query, driver string) string {
 }
 
 func adminRecoveryTime(value string) time.Time {
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02 15:04:05.999999999Z07", "2006-01-02 15:04:05"} {
-		if parsed, err := time.Parse(layout, value); err == nil {
-			return parsed
-		}
-	}
-	return time.Time{}
-}
-
-func captureAdmin(fn http.HandlerFunc, r *http.Request) (map[string]any, int) {
-	w := httptest.NewRecorder()
-	fn(w, r)
-	result := map[string]any{}
-	_ = json.Unmarshal(w.Body.Bytes(), &result)
-	return result, w.Code
+	parsed, _ := database.ParseTime(value)
+	return parsed
 }
 
 type recoveredMedia struct {
@@ -57,10 +45,10 @@ type recoveredMedia struct {
 	DuplicateGroup string `json:"duplicateGroup,omitempty"`
 }
 
-func (h *Handler) recoveredCleanup(w http.ResponseWriter, r *http.Request) {
-	old, code := captureAdmin(h.navigationCleanup, r)
-	if code != 200 {
-		jsonResponse(w, code, old)
+func (h *Handler) adminCleanup(w http.ResponseWriter, r *http.Request) {
+	abandoned, duplicates, err := h.cleanupCategories(r)
+	if err != nil {
+		jsonError(w, 500, "Impossible de lire les médias.")
 		return
 	}
 	rows, err := h.db.QueryContext(r.Context(), `SELECT "id","serverId","jellyfinMediaId","title","type",COALESCE("libraryName",''),COALESCE("resolution",''),"createdAt",COALESCE("durationMs",0),COALESCE("size",0),COALESCE(CAST("dateAdded" AS TEXT),'') FROM "Media"`)
@@ -127,15 +115,12 @@ func (h *Handler) recoveredCleanup(w http.ResponseWriter, r *http.Request) {
 		}
 		return a < b
 	})
-	enrich := func(key string) []recoveredMedia {
-		b, _ := json.Marshal(old[key])
-		var source []cleanupNavigationMedia
-		_ = json.Unmarshal(b, &source)
+	enrich := func(source []cleanupNavigationMedia, grouped bool) []recoveredMedia {
 		out := []recoveredMedia{}
 		for _, m := range source {
 			copy := items[m.ID]
 			copy.cleanupNavigationMedia = m
-			if key == "duplicateMedia" {
+			if grouped {
 				copy.DuplicateGroup = strings.ToLower(m.Type + ":" + strings.TrimSpace(m.Title))
 			}
 			out = append(out, copy)
@@ -155,7 +140,7 @@ func (h *Handler) recoveredCleanup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	jsonResponse(w, 200, map[string]any{"ghostMedia": ghosts, "abandonedMedia": enrich("abandonedMedia"), "duplicateMedia": enrich("duplicateMedia"), "totalRecoverableSizeBytes": total, "staleMoviesRecommendation": map[string]any{"media": recommended, "count": len(recommended), "totalSizeBytes": recommendSize}})
+	jsonResponse(w, 200, map[string]any{"ghostMedia": ghosts, "abandonedMedia": enrich(abandoned, false), "duplicateMedia": enrich(duplicates, true), "totalRecoverableSizeBytes": total, "staleMoviesRecommendation": map[string]any{"media": recommended, "count": len(recommended), "totalSizeBytes": recommendSize}})
 }
 
 // All selected records are validated before any network request or deletion.
@@ -212,7 +197,7 @@ func (h *Handler) recoveredDeleteStaleMovies(w http.ResponseWriter, r *http.Requ
 		}
 		selection = append(selection, m)
 	}
-	_ = security.LogAudit(r.Context(), h.db, h.driver, "cleanup.stale_movies.delete_requested", nil, nil, nil, nil, map[string]any{"mediaIds": body.MediaIDs})
+	h.audit(r, "cleanup.stale_movies.delete_requested", "", map[string]any{"mediaIds": body.MediaIDs})
 	deletedIDs, deletedTitles := []string{}, []string{}
 	failed := []map[string]string{}
 	client := security.ServerHTTPClient(20 * time.Second)
@@ -250,17 +235,12 @@ func (h *Handler) recoveredDeleteStaleMovies(w http.ResponseWriter, r *http.Requ
 	jsonResponse(w, 200, map[string]any{"deletedCount": len(deletedIDs), "deletedIds": deletedIDs, "deletedTitles": deletedTitles, "failed": failed})
 }
 
-func (h *Handler) recoveredAdminHealth(w http.ResponseWriter, r *http.Request) {
-	result, code := captureAdmin(h.adminHealth, r)
-	if code != 200 {
-		jsonResponse(w, code, result)
+func (h *Handler) adminHealth(w http.ResponseWriter, r *http.Request) {
+	result, err := h.healthSummary(r)
+	if err != nil {
+		jsonError(w, 500, "Cannot read server health")
 		return
 	}
-	var raw string
-	_ = h.db.QueryRowContext(r.Context(), `SELECT "monitor" FROM "SystemHealthState" WHERE "id"='global'`).Scan(&raw)
-	monitor := map[string]any{"status": "idle", "lastPollAt": nil}
-	_ = json.Unmarshal([]byte(raw), &monitor)
-	result["status"].(map[string]any)["monitor"] = monitor
 	orphans := []map[string]any{}
 	rows, err := h.db.QueryContext(r.Context(), `SELECT p."id",p."startedAt",COALESCE(p."durationWatched",0),COALESCE(u."username",'Utilisateur Supprimé'),COALESCE(m."title",'Média inconnu'),COALESCE(m."collectionType",m."type",'?') FROM "PlaybackHistory" p LEFT JOIN "User" u ON u."id"=p."userId" LEFT JOIN "Media" m ON m."id"=p."mediaId" WHERE p."endedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "ActiveStream" a WHERE a."serverId"=p."serverId" AND (a."playbackId"=p."id" OR (a."playbackId" IS NULL AND a."userId"=p."userId" AND a."mediaId"=p."mediaId"))) ORDER BY p."startedAt" DESC LIMIT 20`)
 	if err != nil {
@@ -456,7 +436,7 @@ func (h *Handler) recoveredSecurityAlerts(r *http.Request) ([]map[string]any, er
 	return alerts, nil
 }
 
-func (h *Handler) recoveredPluginHealth(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) adminPluginHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		var body struct{ Action, APIKey string }
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
@@ -509,19 +489,13 @@ func (h *Handler) recoveredPluginHealth(w http.ResponseWriter, r *http.Request) 
 		if response["ok"] == false || response["success"] == false {
 			ok = false
 		}
-		_ = security.LogAudit(r.Context(), h.db, h.driver, "admin.plugin.health."+body.Action, nil, nil, nil, nil, map[string]any{"ok": ok, "status": rec.Code})
+		h.audit(r, "admin.plugin.health."+body.Action, "", map[string]any{"ok": ok, "status": rec.Code})
 		jsonResponse(w, 200, map[string]any{"ok": ok, "status": rec.Code, "latencyMs": time.Since(started).Milliseconds(), "response": response})
 		return
 	}
-	result, code := captureAdmin(h.adminPluginHealth, r)
-	if code != 200 {
-		jsonResponse(w, code, result)
-		return
-	}
-	heartbeat := result["heartbeat"].(map[string]any)
-	if result["lastSeen"] == nil {
-		heartbeat["gapSec"] = nil
-	}
+	plugin, gapSec := h.pluginSummary(r)
+	heartbeat := map[string]any{"gapSec": gapSec}
+	result := map[string]any{"healthy": false, "lastSeen": plugin["lastSeen"], "version": plugin["version"], "plugin": plugin, "heartbeat": heartbeat}
 	rows, err := h.db.QueryContext(r.Context(), adminRecoveryBind(`SELECT "createdAt",COALESCE("details",'{}') FROM "SystemHealthEvent" WHERE "kind"='monitor_ping' AND REPLACE("createdAt",'T',' ')>=? ORDER BY "createdAt"`, h.driver), time.Now().AddDate(0, 0, -1).UTC().Format("2006-01-02 15:04:05"))
 	if err != nil {
 		jsonError(w, 500, "Impossible de lire les heartbeats.")
@@ -600,8 +574,7 @@ func (h *Handler) recoveredPluginHealth(w http.ResponseWriter, r *http.Request) 
 	jitterWarning := positiveEnv("PLUGIN_HEALTH_JITTER_WARNING_SEC", math.Max(30, math.Round(timeout*.3)))
 	jitterCritical := math.Max(jitterWarning+.1, positiveEnv("PLUGIN_HEALTH_JITTER_CRITICAL_SEC", math.Max(jitterWarning+1, math.Round(timeout*.5))))
 	result["thresholdDefaults"] = map[string]any{"gapWarningSec": gapWarning, "gapCriticalSec": gapCritical, "jitterWarningSec": jitterWarning, "jitterCriticalSec": jitterCritical}
-	plugin := result["plugin"].(map[string]any)
-	if gap, ok := heartbeat["gapSec"].(float64); ok {
+	if gap, ok := gapSec.(float64); ok {
 		plugin["connected"] = gap <= timeout
 		result["healthy"] = gap <= timeout
 	}

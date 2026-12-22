@@ -20,7 +20,7 @@ func TestHealthOrphansIdentifyExactPlaybackAndServer(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	New(db, "sqlite").recoveredAdminHealth(w, httptest.NewRequest("GET", "/api/admin/health", nil))
+	New(db, "sqlite").adminHealth(w, httptest.NewRequest("GET", "/api/admin/health", nil))
 	var result struct {
 		Counts struct {
 			Orphans int `json:"openPlaybackOrphans"`
@@ -46,7 +46,7 @@ func TestHealthOrphansIdentifyExactPlaybackAndServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	w = httptest.NewRecorder()
-	New(db, "sqlite").recoveredAdminHealth(w, httptest.NewRequest("GET", "/api/admin/health", nil))
+	New(db, "sqlite").adminHealth(w, httptest.NewRequest("GET", "/api/admin/health", nil))
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}

@@ -22,9 +22,15 @@ import (
 )
 
 const (
-	DefaultMaxBackupImportBytes = 100 * 1024 * 1024 // 100MB max decompressed limit
-	MaxRetainedBackups          = 10
+	MaxBackupUploadBytes        = 256 * 1024 * 1024 // compressed upload
+	DefaultMaxBackupImportBytes = 512 * 1024 * 1024 // decompressed content
+	MaxRetainedBackups          = 10                // of each kind, automatic and manual
 )
+
+// ErrTooLarge refuses to create an archive that could not be restored.
+var ErrTooLarge = errors.New("backup content exceeds the restorable size")
+
+var maxBackupContentBytes int64 = DefaultMaxBackupImportBytes
 
 var autoBackupFilePattern = regexp.MustCompile(`^JellyTrack-(auto|manuelle|manual)-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.(zip|json|jtb)$`)
 
@@ -86,8 +92,8 @@ func createZipBackup(ctx context.Context, db *sql.DB, driver string, secrets boo
 	zw := zip.NewWriter(buf)
 
 	// 1. manifest.json
-	manBytes, _ := json.MarshalIndent(manifest, "", "  ")
-	if err := addZipFile(zw, "manifest.json", manBytes); err != nil {
+	remaining := maxBackupContentBytes
+	if err := addZipJSON(zw, "manifest.json", manifest, &remaining); err != nil {
 		return nil, err
 	}
 
@@ -103,19 +109,17 @@ func createZipBackup(ctx context.Context, db *sql.DB, driver string, secrets boo
 		"dailyStats":      data.DailyStats,
 		"adminAuditLogs":  data.AdminAuditLogs,
 	}
-	dbBytes, _ := json.MarshalIndent(dbContent, "", "  ")
-	if err := addZipFile(zw, "database.json", dbBytes); err != nil {
+	if err := addZipJSON(zw, "database.json", dbContent, &remaining); err != nil {
 		return nil, err
 	}
 
 	// 3. settings.json
-	setBytes, _ := json.MarshalIndent(map[string]any{
+	if err := addZipJSON(zw, "settings.json", map[string]any{
 		"version":      "3.0",
 		"exportDate":   manifest.ExportDate,
 		"settings":     data.Settings,
 		"systemHealth": data.SystemHealth,
-	}, "", "  ")
-	if err := addZipFile(zw, "settings.json", setBytes); err != nil {
+	}, &remaining); err != nil {
 		return nil, err
 	}
 
@@ -126,13 +130,24 @@ func createZipBackup(ctx context.Context, db *sql.DB, driver string, secrets boo
 	return buf.Bytes(), nil
 }
 
-func addZipFile(zw *zip.Writer, name string, content []byte) error {
+type limitedWriter struct {
+	io.Writer
+	remaining *int64
+}
+
+func (w limitedWriter) Write(p []byte) (int, error) {
+	if *w.remaining -= int64(len(p)); *w.remaining < 0 {
+		return 0, ErrTooLarge
+	}
+	return w.Writer.Write(p)
+}
+
+func addZipJSON(zw *zip.Writer, name string, value any, remaining *int64) error {
 	w, err := zw.Create(name)
 	if err != nil {
 		return err
 	}
-	_, err = w.Write(content)
-	return err
+	return json.NewEncoder(limitedWriter{w, remaining}).Encode(value)
 }
 
 func fetchExportData(ctx context.Context, db *sql.DB, driver string) (*ExportData, error) {
@@ -718,18 +733,19 @@ func jsonCol(m map[string]any, key, fallback string) string {
 // Auto-Backup management functions
 
 func GetBackupDirectory() (string, error) {
-	configured := strings.TrimSpace(os.Getenv("BACKUP_DIR"))
 	candidates := []string{
-		configured,
 		"/data/backups",
 		"backups",
 		filepath.Join(os.TempDir(), "jellytrack-backups"),
 	}
 
+	// A configured directory is never replaced silently: backups written to a
+	// container's temporary directory would disappear with it.
+	if configured := strings.TrimSpace(os.Getenv("BACKUP_DIR")); configured != "" {
+		candidates = []string{configured}
+	}
+
 	for _, c := range candidates {
-		if c == "" {
-			continue
-		}
 		if err := os.MkdirAll(c, 0755); err == nil {
 			testFile := filepath.Join(c, fmt.Sprintf(".write-test-%d.tmp", time.Now().UnixNano()))
 			if err := os.WriteFile(testFile, []byte("ok"), 0600); err == nil {
@@ -758,7 +774,7 @@ func ListAutoBackups(backupDir string) ([]BackupItem, error) {
 		return nil, err
 	}
 
-	var items []BackupItem
+	items := []BackupItem{}
 	for _, entry := range entries {
 		if entry.IsDir() || !autoBackupFilePattern.MatchString(entry.Name()) {
 			continue
@@ -781,7 +797,10 @@ func ListAutoBackups(backupDir string) ([]BackupItem, error) {
 	}
 
 	sort.Slice(items, func(i, j int) bool {
-		return items[i].Date > items[j].Date // newest first
+		if items[i].Date != items[j].Date {
+			return items[i].Date > items[j].Date // newest first
+		}
+		return items[i].Name > items[j].Name
 	})
 	return items, nil
 }
@@ -816,16 +835,17 @@ func TriggerAutoBackup(ctx context.Context, db *sql.DB, driver, backupDir, mode 
 	fileName := fmt.Sprintf("%s%s_%s.%s", prefix, dateStr, timeStr, extension)
 	filePath := filepath.Join(backupDir, fileName)
 
-	if err := os.WriteFile(filePath, zipData, 0600); err != nil {
+	if err := writeFileAtomic(filePath, zipData); err != nil {
 		return "", err
 	}
 
-	// Rolling rotation: keep at most MaxRetainedBackups
-	items, err := ListAutoBackups(backupDir)
-	if err == nil && len(items) > MaxRetainedBackups {
-		toDelete := items[MaxRetainedBackups:]
-		for _, old := range toDelete {
-			_ = os.Remove(filepath.Join(backupDir, old.Name))
+	// Rolling rotation per kind: automatic backups never evict manual ones.
+	if items, err := ListAutoBackups(backupDir); err == nil {
+		kept := map[string]int{}
+		for _, item := range items {
+			if kept[item.Type]++; kept[item.Type] > MaxRetainedBackups {
+				_ = os.Remove(filepath.Join(backupDir, item.Name))
+			}
 		}
 	}
 
@@ -842,6 +862,26 @@ func TriggerAutoBackup(ctx context.Context, db *sql.DB, driver, backupDir, mode 
 	}
 
 	return fileName, nil
+}
+
+// writeFileAtomic never leaves a truncated archive under its final name.
+func writeFileAtomic(path string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".jellytrack-backup-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 func ResolveAutoBackupFile(backupDir, fileName string) (string, error) {

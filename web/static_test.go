@@ -58,6 +58,9 @@ func TestSecurityHeadersArePresent(t *testing.T) {
 	if got := resp.Header().Get("Content-Security-Policy"); !strings.Contains(got, "script-src 'self';") || !strings.Contains(got, "style-src 'self' 'unsafe-inline';") || strings.Contains(got, "unsafe-eval") {
 		t.Fatalf("unexpected CSP: %q", got)
 	}
+	if got := resp.Header().Get("Content-Security-Policy"); strings.Contains(got, "https:") {
+		t.Fatalf("CSP allows arbitrary external hosts: %q", got)
+	}
 	if resp.Header().Get("X-Content-Type-Options") != "nosniff" || resp.Header().Get("Referrer-Policy") == "" {
 		t.Fatal("required security headers are missing")
 	}

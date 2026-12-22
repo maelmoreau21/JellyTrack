@@ -91,9 +91,13 @@ func (h *Handler) recoveredRows(r *http.Request, q string, args ...any) ([]map[s
 		return nil, err
 	}
 	defer rows.Close()
-	names, err := rows.Columns()
+	columns, err := rows.ColumnTypes()
 	if err != nil {
 		return nil, err
+	}
+	names := make([]string, len(columns))
+	for i, column := range columns {
+		names[i] = column.Name()
 	}
 	result := []map[string]any{}
 	for rows.Next() {
@@ -111,6 +115,14 @@ func (h *Handler) recoveredRows(r *http.Request, q string, args ...any) ([]map[s
 			if b, ok := value.([]byte); ok {
 				value = string(b)
 			}
+			// PostgreSQL returns SUM and AVG as exact decimal text.
+			if text, ok := value.(string); ok && columns[i].DatabaseTypeName() == "NUMERIC" {
+				if whole, err := strconv.ParseInt(text, 10, 64); err == nil {
+					value = whole
+				} else if number, err := strconv.ParseFloat(text, 64); err == nil {
+					value = number
+				}
+			}
 			if k == "genres" || k == "directors" || k == "actors" || k == "studios" {
 				switch x := value.(type) {
 				case string:
@@ -124,6 +136,9 @@ func (h *Handler) recoveredRows(r *http.Request, q string, args ...any) ([]map[s
 				case nil:
 					value = []string{}
 				}
+			}
+			if number, ok := value.(int64); ok && k == "isActive" {
+				value = number != 0
 			}
 			if t, ok := value.(time.Time); ok {
 				value = t.UTC().Format(time.RFC3339Nano)
@@ -179,7 +194,7 @@ func mediaQuality(s string) string {
 }
 
 func (h *Handler) recoveredMediaServerOptions(w http.ResponseWriter, r *http.Request) {
-	options, err := h.recoveredRows(r, `SELECT "id","name","isActive" FROM "Server" WHERE "isActive"=1 OR NOT EXISTS(SELECT 1 FROM "Server" WHERE "isActive"=1) ORDER BY "name","id"`)
+	options, err := h.recoveredRows(r, `SELECT "id","name","isActive" FROM "Server" WHERE "isActive"=TRUE OR NOT EXISTS(SELECT 1 FROM "Server" WHERE "isActive"=TRUE) ORDER BY "name","id"`)
 	if err != nil {
 		jsonError(w, 500, "Impossible de charger les serveurs.")
 		return
@@ -1297,8 +1312,6 @@ func recoveredMediaInsights(sessions []map[string]any) (map[string]any, map[stri
 	}
 	topGenres := ranked(genreHours)
 	topArtists := ranked(artists)
-	// Historical editorial scores are heuristics, not probabilities. Preserve
-	// their fields alongside the measured demand added by the Go architecture.
 	suggestions := []map[string]any{}
 	demandSuggestions := []map[string]any{}
 	for i, g := range topGenres {
@@ -1307,13 +1320,13 @@ func recoveredMediaInsights(sessions []map[string]any) (map[string]any, map[stri
 		}
 		demand := map[string]any{"kind": "genre", "name": g["name"], "hours": g["hours"], "percentage": g["percentage"], "plays": g["plays"]}
 		demandSuggestions = append(demandSuggestions, demand)
-		suggestions = append(suggestions, recoveredAcquisitionSuggestion(demand, i, totalSeconds/3600))
+		suggestions = append(suggestions, acquisitionSuggestion(demand, totalSeconds/3600))
 	}
 	if len(topArtists) > 0 {
 		a := topArtists[0]
 		demand := map[string]any{"kind": "artist", "name": a["name"], "hours": a["hours"], "plays": a["plays"]}
 		demandSuggestions = append(demandSuggestions, demand)
-		suggestions = append(suggestions, recoveredAcquisitionSuggestion(demand, 0, totalSeconds/3600))
+		suggestions = append(suggestions, acquisitionSuggestion(demand, totalSeconds/3600))
 	}
 	if len(topGenres) > 8 {
 		topGenres = topGenres[:8]
@@ -1324,35 +1337,22 @@ func recoveredMediaInsights(sessions []map[string]any) (map[string]any, map[stri
 	return map[string]any{"allBingedSeries": bingeList, "totalBingeSessionsMonth": totalRuns}, map[string]any{"topGenres": topGenres, "topArtists": topArtists, "acquisitionSuggestions": suggestions, "demandSuggestions": demandSuggestions, "totalAnalyzedHours": totalSeconds / 3600}
 }
 
-func recoveredAcquisitionSuggestion(demand map[string]any, rank int, totalHours float64) map[string]any {
-	suggestion := map[string]any{"scoreKind": "historical_heuristic"}
+// acquisitionSuggestion describes a measured demand: its score is its share of the time watched.
+func acquisitionSuggestion(demand map[string]any, totalHours float64) map[string]any {
+	suggestion := map[string]any{"scoreKind": "watch_share"}
 	for key, value := range demand {
 		suggestion[key] = value
 	}
-	name := mediaString(demand["name"])
-	hours := math.Round(mediaNumber(demand["hours"])*10) / 10
-	percentage := float64(0)
+	hours, share := mediaNumber(demand["hours"]), float64(0)
 	if totalHours > 0 {
-		percentage = math.Min(100, math.Round(hours/totalHours*100))
+		share = math.Min(100, math.Round(hours/totalHours*100))
 	}
+	suggestion["category"], suggestion["title"] = "Genre", "Enrichir la collection "+mediaString(demand["name"])
 	if demand["kind"] == "artist" {
-		suggestion["category"] = "Artiste / Réalisateur Vedette"
-		suggestion["title"] = "Compléter la filmographie / discographie de " + name
-		suggestion["reason"] = fmt.Sprintf("Cumule %gh d'écoute/visionnage sur %g lectures.", hours, mediaNumber(demand["plays"]))
-		suggestion["scorePercent"] = 92
-		suggestion["badge"] = "Favori Utilisateurs"
-	} else if rank == 0 {
-		suggestion["category"] = "Genre Dominant"
-		suggestion["title"] = "Enrichir la collection " + name
-		suggestion["reason"] = fmt.Sprintf("Représente %g%% du temps total de visionnage (%gh). Vos spectateurs en redemandent !", percentage, hours)
-		suggestion["scorePercent"] = math.Min(99, math.Max(70, percentage+20))
-		suggestion["badge"] = "Très Forte Demande"
-	} else {
-		suggestion["category"] = "Genre Tendance"
-		suggestion["title"] = "Films & Séries " + name
-		suggestion["reason"] = fmt.Sprintf("Deuxième genre le plus plébiscité avec %gh visionnées sur les 30 derniers jours.", hours)
-		suggestion["scorePercent"] = math.Min(85, math.Max(50, percentage+15))
-		suggestion["badge"] = "Tendance Forte"
+		suggestion["category"], suggestion["title"] = "Artiste", "Compléter la collection de "+mediaString(demand["name"])
 	}
+	suggestion["reason"] = fmt.Sprintf("%.1fh sur %g lectures.", hours, mediaNumber(demand["plays"]))
+	suggestion["badge"] = "Demande mesurée"
+	suggestion["scorePercent"] = share
 	return suggestion
 }

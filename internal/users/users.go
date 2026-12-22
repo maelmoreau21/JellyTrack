@@ -12,6 +12,11 @@ import (
 	"github.com/maelmoreau21/jellytrack/internal/security"
 )
 
+var (
+	ErrUserNotFound  = errors.New("user not found")
+	ErrAmbiguousUser = errors.New("this Jellyfin user exists on several servers")
+)
+
 // DuplicateGroup represents same-name candidates within one server.
 type DuplicateGroup struct {
 	Username string           `json:"username"`
@@ -26,40 +31,40 @@ func DetectDuplicates(ctx context.Context, db *sql.DB) ([]DuplicateGroup, error)
 		FROM "User" u
 		JOIN "Server" s ON s."id" = u."serverId"
 		WHERE EXISTS (SELECT 1 FROM "User" duplicate WHERE duplicate."serverId"=u."serverId" AND duplicate."username"=u."username" AND duplicate."id"<>u."id")
-		ORDER BY u."username" ASC, u."createdAt" ASC
+		ORDER BY u."username", u."serverId", u."createdAt", u."id"
 	`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	grouped := make(map[string][]map[string]any)
+	result := []DuplicateGroup{}
+	groups := map[string]int{} // server and name -> position in result
 	for rows.Next() {
 		var id, srvID, jID, uname, srvName string
 		var isActive bool
-		if err := rows.Scan(&id, &srvID, &jID, &uname, &isActive, &srvName); err == nil {
-			item := map[string]any{
-				"id":             id,
-				"serverId":       srvID,
-				"serverName":     srvName,
-				"jellyfinUserId": jID,
-				"username":       uname,
-				"isActive":       isActive,
-			}
-			groupKey := srvID + "\x00" + uname
-			grouped[groupKey] = append(grouped[groupKey], item)
+		if err := rows.Scan(&id, &srvID, &jID, &uname, &isActive, &srvName); err != nil {
+			return nil, err
 		}
-	}
-
-	result := make([]DuplicateGroup, 0, len(grouped))
-	for _, usersList := range grouped {
-		result = append(result, DuplicateGroup{
-			Username: usersList[0]["username"].(string),
-			Count:    len(usersList),
-			Users:    usersList,
+		key := srvID + "\x00" + uname
+		position, known := groups[key]
+		if !known {
+			position = len(result)
+			groups[key] = position
+			result = append(result, DuplicateGroup{Username: uname})
+		}
+		group := &result[position]
+		group.Count++
+		group.Users = append(group.Users, map[string]any{
+			"id":             id,
+			"serverId":       srvID,
+			"serverName":     srvName,
+			"jellyfinUserId": jID,
+			"username":       uname,
+			"isActive":       isActive,
 		})
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 // MergeResult provides details about a user merge operation.
@@ -203,8 +208,38 @@ func MergeUsers(ctx context.Context, db *sql.DB, driver, sourceUserID, targetUse
 	}, nil
 }
 
-// DeleteUser removes a user and their cascades.
+// DeleteUser removes one account and its history. A Jellyfin user ID can exist on
+// several servers: it is accepted only when it designates a single account.
 func DeleteUser(ctx context.Context, db *sql.DB, driver, userID string) error {
-	_, err := db.ExecContext(ctx, database.Bind(`DELETE FROM "User" WHERE "id"=? OR "jellyfinUserId"=?`, driver), userID, userID)
-	return err
+	rows, err := db.QueryContext(ctx, database.Bind(`SELECT "id" FROM "User" WHERE "id"=? OR "jellyfinUserId"=?`, driver), userID, userID)
+	if err != nil {
+		return err
+	}
+	var matches []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			break
+		}
+		if id == userID {
+			matches = []string{id}
+			break
+		}
+		matches = append(matches, id)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	switch len(matches) {
+	case 0:
+		return ErrUserNotFound
+	case 1:
+		_, err = db.ExecContext(ctx, database.Bind(`DELETE FROM "User" WHERE "id"=?`, driver), matches[0])
+		return err
+	}
+	return ErrAmbiguousUser
 }

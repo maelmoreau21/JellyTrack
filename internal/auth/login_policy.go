@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -21,6 +22,15 @@ func jellyfinLoginEnabled() bool {
 func ldapSSOOnly() bool {
 	value, set := config.EnvironmentOverride("true", "LDAP_SSO_ONLY")
 	return !set || config.EnvironmentBool(value)
+}
+
+var (
+	errSSOProvider       = errors.New("LDAP_SSO_ONLY=true reserves SSO for LDAP accounts: native Jellyfin accounts use their password, or set LDAP_SSO_ONLY=false")
+	errServerUnreachable = errors.New("a Jellyfin server did not return its accounts")
+)
+
+func ssoProviderAllowed(provider string) bool {
+	return provider == jellyfin.LDAPAuthenticationProvider || (!ldapSSOOnly() && provider == jellyfin.LocalAuthenticationProvider)
 }
 
 func passwordProviderAllowed(provider string) bool {
@@ -114,17 +124,14 @@ func (m *Manager) oidcAccount(ctx context.Context, claims map[string]any, select
 		if err != nil {
 			return jellyfin.AuthenticatedUser{}, "", err
 		}
-		if strings.EqualFold(strings.TrimRight(baseURL, "/"), strings.TrimRight(os.Getenv("JELLYFIN_URL"), "/")) {
-			apiKey = first(os.Getenv("JELLYFIN_API_KEY"), os.Getenv("JELLYTRACK_JELLYFIN_API_KEY"), apiKey)
-		}
-		client, err := jellyfin.New(baseURL, apiKey)
+		client, err := jellyfin.New(baseURL, serverAPIKey(baseURL, apiKey))
 		if err != nil {
 			return jellyfin.AuthenticatedUser{}, "", err
 		}
 		ctxTimeout, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		user, err := client.AuthenticationUser(ctxTimeout, userID)
-		if err != nil || !sameJellyfinID(user.ID, userID) || user.Name == "" || user.Policy.IsDisabled || (user.Policy.AuthenticationProviderID != jellyfin.LDAPAuthenticationProvider && (ldapSSOOnly() || user.Policy.AuthenticationProviderID != jellyfin.LocalAuthenticationProvider)) {
+		if err != nil || !sameJellyfinID(user.ID, userID) || user.Name == "" || user.Policy.IsDisabled || !ssoProviderAllowed(user.Policy.AuthenticationProviderID) {
 			return jellyfin.AuthenticatedUser{}, "", fmt.Errorf("SSO requires verified Jellyfin identity and allowed authentication provider")
 		}
 		return user, serverID, nil
@@ -136,7 +143,7 @@ func (m *Manager) oidcAccount(ctx context.Context, claims map[string]any, select
 	}
 
 	// 2. Automatic reconciliation fallback: Find matching Jellyfin user by OIDC username/email/name
-	targetName := oidcProfileName(claims)
+	targetName := oidcAccountName(claims)
 	if targetName == "" {
 		return jellyfin.AuthenticatedUser{}, "", fmt.Errorf("missing username in claims")
 	}
@@ -192,11 +199,9 @@ func (m *Manager) oidcAccount(ctx context.Context, claims map[string]any, select
 		}
 	}
 
+	unreachable := false
 	for _, srv := range servers {
-		apiKey := srv.apiKey
-		if strings.EqualFold(strings.TrimRight(srv.url, "/"), strings.TrimRight(os.Getenv("JELLYFIN_URL"), "/")) {
-			apiKey = first(os.Getenv("JELLYFIN_API_KEY"), os.Getenv("JELLYTRACK_JELLYFIN_API_KEY"), apiKey)
-		}
+		apiKey := serverAPIKey(srv.url, srv.apiKey)
 		client, err := jellyfin.New(srv.url, apiKey)
 		if err != nil {
 			slog.Warn("OIDC reconciliation jellyfin client init failed", "server", srv.id, "error", err)
@@ -207,12 +212,14 @@ func (m *Manager) oidcAccount(ctx context.Context, claims map[string]any, select
 		cancel()
 		if err != nil {
 			slog.Warn("OIDC reconciliation fetching users failed", "server", srv.id, "url", srv.url, "error", err)
+			// Without an API key the account list can never be read.
+			unreachable = unreachable || apiKey != ""
 			continue
 		}
 		var matched jellyfin.AuthenticatedUser
 		matches := 0
 		for _, u := range users {
-			if strings.EqualFold(strings.TrimSpace(u.Name), targetName) && u.ID != "" && !u.Policy.IsDisabled {
+			if strings.EqualFold(strings.TrimSpace(u.Name), targetName) && u.ID != "" {
 				matched = u
 				matches++
 			}
@@ -221,8 +228,19 @@ func (m *Manager) oidcAccount(ctx context.Context, claims map[string]any, select
 			return jellyfin.AuthenticatedUser{}, "", fmt.Errorf("ambiguous Jellyfin name; explicit Jellyfin identity claims required")
 		}
 		if matches == 1 {
+			if matched.Policy.IsDisabled {
+				return jellyfin.AuthenticatedUser{}, "", errors.New("Jellyfin account disabled")
+			}
+			if !ssoProviderAllowed(matched.Policy.AuthenticationProviderID) {
+				return jellyfin.AuthenticatedUser{}, "", errSSOProvider
+			}
 			return matched, srv.id, nil
 		}
+	}
+	// The person may own an account on the silent server: a synthetic one would
+	// hide their history and stay in the user list.
+	if unreachable {
+		return jellyfin.AuthenticatedUser{}, "", errServerUnreachable
 	}
 
 	// Allow SSO synthetic account if server exists
@@ -237,6 +255,49 @@ func (m *Manager) oidcAccount(ctx context.Context, claims map[string]any, select
 		ID:   "oidc-" + subject,
 		Name: targetName,
 	}, "master", nil
+}
+
+// oidcAccountName returns the name looked up in Jellyfin. OIDC_USERNAME_CLAIM
+// restricts it to one claim chosen by the operator, without any fallback.
+func oidcAccountName(claims map[string]any) string {
+	if claim := strings.TrimSpace(os.Getenv("OIDC_USERNAME_CLAIM")); claim != "" {
+		value, _ := claims[claim].(string)
+		return strings.TrimSpace(value)
+	}
+	return oidcProfileName(claims)
+}
+
+// oidcIdentityProven reports whether the account was selected by something the
+// user cannot freely edit at the provider: signed Jellyfin IDs, the subject, the
+// login name, a verified email, or the claim vouched for by the operator.
+func oidcIdentityProven(claims map[string]any, account jellyfin.AuthenticatedUser) bool {
+	if id, _ := claims["jellyfin_user_id"].(string); sameJellyfinID(id, account.ID) {
+		return true
+	}
+	linked, _ := claims["jellyfin_accounts"].([]any)
+	for _, raw := range linked {
+		entry, _ := raw.(map[string]any)
+		if id, _ := entry["userId"].(string); sameJellyfinID(id, account.ID) {
+			return true
+		}
+	}
+	if strings.TrimSpace(os.Getenv("OIDC_USERNAME_CLAIM")) != "" {
+		return true
+	}
+	subject, _ := claims["sub"].(string)
+	if subject != "" && account.ID == "oidc-"+subject {
+		return true
+	}
+	keys := []string{"preferred_username", "username", "sub"}
+	if verified, _ := claims["email_verified"].(bool); verified {
+		keys = append(keys, "email")
+	}
+	for _, key := range keys {
+		if value, ok := claims[key].(string); ok && strings.EqualFold(strings.TrimSpace(value), strings.TrimSpace(account.Name)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Match the historical main OIDC profile preference. A display name is only

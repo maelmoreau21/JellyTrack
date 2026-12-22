@@ -71,7 +71,7 @@
       const link = document.createElement('a'); link.href = url; link.download = 'JellyTrack-complete.jtb'; link.click();
       const timer = setTimeout(() => { URL.revokeObjectURL(url); downloadTimers.delete(timer); }, 1000);
       downloadTimers.set(timer, url);
-    }, 'Export complet chiffré généré');
+    }, t('ui.fullEncryptedExportCreated'));
   }
   async function manage(name: string, restore: boolean) {
     if (busy || !window.confirm(s(restore ? 'confirmRestoreBackup' : 'confirmDeleteBackup'))) return;
@@ -128,10 +128,10 @@
         <article class="settings-card settings-backups">
           <header class="settings-card-header"><div><h2>{@html context.icon('database')}{s('dataBackups')}</h2><p>{s('dataBackupsDesc')}</p></div></header>
           <div class="settings-card-content">
-            <p class="settings-help">L’export standard omet les clés : les connexions devront être réassociées après restauration. L’export complet chiffré conserve les secrets enregistrés.</p>
+            <p class="settings-help">{t('ui.theStandardExportLeavesOutThe')}</p>
             <div class="settings-toolbar">
               <button type="button" class="btn btn-primary" data-action="backup-now" disabled={busy} onclick={trigger}>{s('backupNow')}</button>
-              <button type="button" class="btn btn-secondary" data-action="backup-full" disabled={busy} onclick={fullExport}>Export complet chiffré</button>
+              <button type="button" class="btn btn-secondary" data-action="backup-full" disabled={busy} onclick={fullExport}>{t('ui.fullEncryptedExport')}</button>
               <a class="btn btn-secondary" href="/api/backup/export">{s('exportBackup')}</a>
             </div>
             <div class="settings-summary">

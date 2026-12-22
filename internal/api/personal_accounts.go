@@ -123,6 +123,7 @@ func (h *Handler) ownServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		defer h.clearLibraryAccessCache()
+		allowLongRequest(w)
 		result, err := jellyfin.SyncOne(r.Context(), h.db, h.driver, id, jid, name, address, key)
 		if err != nil {
 			jsonError(w, 502, "Synchronisation du serveur échouée.")

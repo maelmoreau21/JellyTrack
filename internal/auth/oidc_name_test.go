@@ -30,11 +30,15 @@ func TestOIDCProfileNameMatchesHistoricalMain(t *testing.T) {
 
 func TestOIDCReconcilesAuthentikFullNameToRealJellyfinAccount(t *testing.T) {
 	m, db := testManager(t)
+	t.Setenv("LDAP_SSO_ONLY", "true")
 	duplicate := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		users := []jellyfin.AuthenticatedUser{
 			{ID: "login-account", Name: "mmoreau"},
 			{ID: "full-name-account", Name: "Maël Moreau"},
+		}
+		for i := range users {
+			users[i].Policy.AuthenticationProviderID = jellyfin.LDAPAuthenticationProvider
 		}
 		if duplicate {
 			users = append(users, jellyfin.AuthenticatedUser{ID: "duplicate", Name: "Maël Moreau"})
@@ -57,4 +61,44 @@ func TestOIDCReconcilesAuthentikFullNameToRealJellyfinAccount(t *testing.T) {
 		t.Fatal("ambiguous full name selected another account")
 	}
 
+}
+
+func TestOIDCEditableNameDoesNotProveIdentity(t *testing.T) {
+	admin := jellyfin.AuthenticatedUser{ID: "admin-id", Name: "Admin"}
+	for _, tc := range []struct {
+		name   string
+		claim  string
+		claims map[string]any
+		want   bool
+	}{
+		{"display name set to another account", "", map[string]any{"name": "Admin", "preferred_username": "eve", "sub": "s"}, false},
+		{"nickname", "", map[string]any{"nickname": "admin", "sub": "s"}, false},
+		{"unverified email", "", map[string]any{"email": "admin", "email_verified": false, "sub": "s"}, false},
+		{"verified email", "", map[string]any{"email": "admin", "email_verified": true, "sub": "s"}, true},
+		{"login name", "", map[string]any{"name": "Admin", "preferred_username": "admin", "sub": "s"}, true},
+		{"signed Jellyfin ID", "", map[string]any{"name": "Other", "jellyfin_user_id": "admin-id", "sub": "s"}, true},
+		{"linked account", "", map[string]any{"jellyfin_accounts": []any{map[string]any{"serverId": "x", "userId": "admin-id"}}}, true},
+		{"unrelated linked account", "", map[string]any{"name": "Admin", "jellyfin_accounts": []any{map[string]any{"serverId": "x", "userId": "other"}}}, false},
+		{"claim vouched for by the operator", "name", map[string]any{"name": "Admin", "preferred_username": "eve", "sub": "s"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OIDC_USERNAME_CLAIM", tc.claim)
+			if got := oidcIdentityProven(tc.claims, admin); got != tc.want {
+				t.Fatalf("proven=%v, want %v", got, tc.want)
+			}
+		})
+	}
+	if !oidcIdentityProven(map[string]any{"name": "Eve", "sub": "s"}, jellyfin.AuthenticatedUser{ID: "oidc-s", Name: "Eve"}) {
+		t.Fatal("synthetic account is bound to the stable subject")
+	}
+}
+
+func TestOIDCUsernameClaimHasNoFallback(t *testing.T) {
+	t.Setenv("OIDC_USERNAME_CLAIM", "preferred_username")
+	if got := oidcAccountName(map[string]any{"name": "Admin", "preferred_username": " eve ", "sub": "s"}); got != "eve" {
+		t.Fatalf("got %q", got)
+	}
+	if got := oidcAccountName(map[string]any{"name": "Admin", "sub": "s"}); got != "" {
+		t.Fatalf("missing claim fell back to %q", got)
+	}
 }

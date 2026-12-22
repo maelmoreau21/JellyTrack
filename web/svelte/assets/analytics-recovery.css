@@ -3,7 +3,7 @@
 .dashboard-header .page-title { margin: 0; }
 .dashboard-header #dash-server-filter-container { flex-basis: 100%; }
 .dashboard-header .page-header-right { display: flex; gap: 8px; align-items: center; }
-.dashboard-header #dash-time-select { width: 180px; height: 36px; }
+.dashboard-header #dash-time-select { width: 180px; height: 36px; padding-block: 0; }
 .dashboard-header .header-filter-btn { padding: 4px 10px; font-size: 12px; }
 .dashboard-header .header-filter-btn.active { color: var(--primary); border-color: var(--primary); background: var(--surface); box-shadow: none; }
 #dashboard-tablist { width: fit-content; }

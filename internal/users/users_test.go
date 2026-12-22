@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -99,5 +100,38 @@ func TestUserDuplicateDetectionAndMerge(t *testing.T) {
 	}
 	if plays != 5 || dur != 1500 || uniq != 2 {
 		t.Errorf("unexpected merged daily stats: plays=%d, dur=%d, uniq=%d", plays, dur, uniq)
+	}
+}
+
+func TestDeleteUserNeverReachesAnotherServer(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, config.Config{DatabaseDriver: "sqlite", DatabasePath: filepath.Join(t.TempDir(), "delete.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, query := range []string{
+		`INSERT INTO "Server" ("id","jellyfinServerId","name","url") VALUES ('a','ja','A','http://a'),('b','jb','B','http://b')`,
+		`INSERT INTO "User" ("id","serverId","jellyfinUserId","username") VALUES ('ua','a','same','X'),('ub','b','same','X'),('uc','b','only','Y')`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := DeleteUser(ctx, db, "sqlite", "same"); !errors.Is(err, ErrAmbiguousUser) {
+		t.Fatalf("shared Jellyfin ID: %v", err)
+	}
+	if err := DeleteUser(ctx, db, "sqlite", "missing"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+	if err := DeleteUser(ctx, db, "sqlite", "ua"); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteUser(ctx, db, "sqlite", "only"); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	if err := db.QueryRow(`SELECT "id" FROM "User"`).Scan(&left); err != nil || left != "ub" {
+		t.Fatalf("left=%q err=%v", left, err)
 	}
 }

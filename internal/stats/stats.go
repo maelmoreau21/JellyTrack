@@ -58,11 +58,11 @@ func GetPredictions(ctx context.Context, db *sql.DB, driver string) (map[string]
 }
 
 // GetMetadataAudit identifies media items missing posters, resolutions, genres, or duration.
-func GetMetadataAudit(ctx context.Context, db *sql.DB) (map[string]any, error) {
+func GetMetadataAudit(ctx context.Context, db *sql.DB, driver string) (map[string]any, error) {
 	var missingRes, missingDur, missingGenres int64
 	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1 AND LOWER("type") IN ('movie','episode','video','musicvideo','trailer') AND ("resolution" IS NULL OR TRIM("resolution")='' OR LOWER(TRIM("resolution")) IN ('unknown','undefined','n/a'))`).Scan(&missingRes)
 	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1 AND ("durationMs" IS NULL OR "durationMs" <= 0)`).Scan(&missingDur)
-	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1 AND ("genres" IS NULL OR "genres" = '[]' OR "genres" = '{}')`).Scan(&missingGenres)
+	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1 AND `+database.ListText(driver, `"genres"`)+` IN ('[]','{}')`).Scan(&missingGenres)
 
 	var totalMedia int64
 	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1`).Scan(&totalMedia)

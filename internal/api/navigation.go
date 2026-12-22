@@ -6,15 +6,14 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	jellytrack "github.com/maelmoreau21/jellytrack"
+	"github.com/maelmoreau21/jellytrack/internal/config"
 )
 
 // navigation exposes only presentation context, never administrator settings or keys.
 func (h *Handler) navigation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	loc := time.UTC
-	if configured, err := time.LoadLocation(os.Getenv("TZ")); err == nil {
-		loc = configured
-	}
 	var visible, period sql.NullBool
 	var startMonth, startDay, endMonth, endDay sql.NullInt64
 	err := h.db.QueryRowContext(r.Context(), `SELECT "wrappedVisible", "wrappedPeriodEnabled", "wrappedStartMonth", "wrappedStartDay", "wrappedEndMonth", "wrappedEndDay" FROM "GlobalSettings" WHERE "id"='global'`).Scan(&visible, &period, &startMonth, &startDay, &endMonth, &endDay)
@@ -22,16 +21,13 @@ func (h *Handler) navigation(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		wrapped = !visible.Valid || visible.Bool
 		if wrapped && (!period.Valid || period.Bool) {
-			wrapped = historicalWrappedVisible(time.Now().In(loc), int(startMonth.Int64), int(startDay.Int64), int(endMonth.Int64), int(endDay.Int64))
+			wrapped = historicalWrappedVisible(time.Now().In(config.Location()), int(startMonth.Int64), int(startDay.Int64), int(endMonth.Int64), int(endDay.Int64))
 		}
 	}
+	// Older compose files set APP_VERSION=dev, which says nothing.
 	version := strings.TrimSpace(os.Getenv("APP_VERSION"))
-	if version == "" {
-		if content, err := os.ReadFile("VERSION"); err == nil && len(strings.TrimSpace(string(content))) > 0 {
-			version = strings.TrimSpace(string(content))
-		} else {
-			version = "3.4.0"
-		}
+	if version == "" || version == "dev" {
+		version = jellytrack.Version()
 	}
 	var servers int
 	if err := h.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM "Server"`).Scan(&servers); err != nil {

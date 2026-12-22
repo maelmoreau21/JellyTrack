@@ -4,8 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
@@ -205,5 +209,69 @@ func TestAutoBackupManager(t *testing.T) {
 	_, err = ResolveAutoBackupFile(tempDir, "../evil.zip")
 	if err == nil {
 		t.Fatal("expected traversal in filename to be rejected")
+	}
+}
+
+func TestManualAndAutomaticBackupsRotateSeparately(t *testing.T) {
+	dir := t.TempDir()
+	for i := range MaxRetainedBackups + 2 {
+		for _, kind := range []string{"auto", "manuelle"} {
+			path := filepath.Join(dir, fmt.Sprintf("JellyTrack-%s-2026-01-%02d_03-30-00.zip", kind, i+1))
+			if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Date(2026, 1, i+1, 3, 30, 0, 0, time.UTC)
+			if err := os.Chtimes(path, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	db, err := database.Open(context.Background(), config.Config{DatabaseDriver: "sqlite", DatabasePath: filepath.Join(t.TempDir(), "rotate.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	name, err := TriggerAutoBackup(context.Background(), db, "sqlite", dir, "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := ListAutoBackups(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, item := range items {
+		kinds[item.Type]++
+	}
+	if items[0].Name != name || kinds["auto"] != MaxRetainedBackups || kinds["manual"] != MaxRetainedBackups {
+		t.Fatalf("newest=%s kinds=%v", items[0].Name, kinds)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".jellytrack-backup-*")); len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+}
+
+func TestBackupRefusesAnArchiveItCouldNotRestore(t *testing.T) {
+	db, err := database.Open(context.Background(), config.Config{DatabaseDriver: "sqlite", DatabasePath: filepath.Join(t.TempDir(), "large.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	previous := maxBackupContentBytes
+	defer func() { maxBackupContentBytes = previous }()
+	maxBackupContentBytes = 200
+	if _, err := CreateZipBackup(context.Background(), db, "sqlite"); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err=%v, want ErrTooLarge", err)
+	}
+}
+
+func TestConfiguredBackupDirectoryIsNeverReplaced(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BACKUP_DIR", filepath.Join(file, "backups"))
+	if dir, err := GetBackupDirectory(); err == nil {
+		t.Fatalf("backups silently redirected to %s", dir)
 	}
 }

@@ -71,6 +71,10 @@ try {
       options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
     });
     await assert.rejects(api.postJSON('/api/slow-mutation', { id: 'x' }), /Le serveur ne répond pas/); checks++;
+
+    // Whole-database work gets the server's own 30 minute limit.
+    globalThis.setTimeout = (callback, delay, ...args) => originalSetTimeout(callback, delay === 1800000 ? 0 : delay, ...args);
+    await assert.rejects(api.postJSON('/api/backup/auto/trigger', {}), /Le serveur ne répond pas/); checks++;
   } finally { globalThis.setTimeout = originalSetTimeout; }
   console.log(`PASS ${checks} runtime API contracts; no network requests`);
 } finally { globalThis.fetch = originalFetch; }

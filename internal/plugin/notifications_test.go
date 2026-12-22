@@ -51,6 +51,7 @@ func mustStart(t *testing.T, h *Handler, payload map[string]any) {
 	if response := send(t, h, testKey, payload); response.Code != http.StatusOK {
 		t.Fatalf("start status=%d body=%s", response.Code, response.Body)
 	}
+	h.notifications.Wait()
 }
 
 func TestPlaybackNotificationsConditionsAndReplay(t *testing.T) {

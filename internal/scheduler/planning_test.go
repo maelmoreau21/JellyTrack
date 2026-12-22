@@ -64,3 +64,29 @@ func TestLogRetentionOnlyRemovesOldLogsInsideTestDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanningUsesLocalHoursAndKeepsItsRhythmAcrossMonths(t *testing.T) {
+	t.Setenv("TZ", "Europe/Paris")
+	p := planning{Config: DefaultConfig(), backupHour: 3, backupMinute: 30}
+	p.BackupEveryHours = 48
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p24 := (planning{Config: Config{BackupEveryHours: 24}, backupHour: 3, backupMinute: 30}); !planningDue(time.Date(2026, 1, 10, 2, 30, 0, 0, time.UTC), "auto backup", p24, 0) {
+		t.Fatal("3:30 in Paris is 2:30 UTC in winter")
+	}
+	last := -1
+	for day := 0; day < 70; day++ {
+		if !planningDue(time.Date(2026, 1, 1+day, 3, 30, 0, 0, paris), "auto backup", p, 0) {
+			continue
+		}
+		if last >= 0 && day-last != 2 {
+			t.Fatalf("backups %d days apart, want 2", day-last)
+		}
+		last = day
+	}
+	if last < 60 {
+		t.Fatal("backups stopped")
+	}
+}

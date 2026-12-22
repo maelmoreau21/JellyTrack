@@ -131,5 +131,10 @@ func (h *Handler) streamCommand(w http.ResponseWriter, r *http.Request, stop boo
 			return
 		}
 	}
+	action := "stream.message_sent"
+	if stop {
+		action = "stream.stopped"
+	}
+	h.audit(r, action, body.SessionID, map[string]any{"serverId": serverID})
 	jsonResponse(w, 200, map[string]bool{"ok": true})
 }

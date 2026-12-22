@@ -12,10 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/auth"
 	"github.com/maelmoreau21/jellytrack/internal/jellyfin"
-
 	"github.com/maelmoreau21/jellytrack/internal/media"
-	"github.com/maelmoreau21/jellytrack/internal/security"
 )
 
 type unassignedCleanupPlan struct {
@@ -225,7 +224,7 @@ func (h *Handler) planUnassignedCleanup(ctx context.Context) (unassignedCleanupP
 }
 
 func (h *Handler) cleanupUnassignedHistory(w http.ResponseWriter, r *http.Request) {
-	if !sameOrigin(r) {
+	if !auth.SameOrigin(r) {
 		jsonError(w, 403, "Origine refusée.")
 		return
 	}
@@ -238,7 +237,7 @@ func (h *Handler) cleanupUnassignedHistory(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer h.libraryRepairMu.Unlock()
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
+	allowLongRequest(w)
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
 		Apply bool   `json:"apply"`
@@ -281,7 +280,7 @@ func (h *Handler) cleanupUnassignedHistory(w http.ResponseWriter, r *http.Reques
 		jsonError(w, 409, "Nettoyage annulé ; sauvegarde conservée : "+backupName+". "+err.Error())
 		return
 	}
-	_ = security.LogAudit(ctx, h.db, h.driver, "history.unassigned_cleanup", nil, nil, nil, nil, map[string]any{"media": deleted.Media, "history": deleted.History, "telemetry": deleted.Telemetry, "backup": backupName})
+	h.audit(r, "history.unassigned_cleanup", "", map[string]any{"media": deleted.Media, "history": deleted.History, "telemetry": deleted.Telemetry, "backup": backupName})
 	jsonResponse(w, 200, map[string]any{"success": true, "deleted": deleted, "backup": backupName, "backupSHA256": checksum, "backupURL": "/api/admin/library-repair-backup/" + backupName, "message": fmt.Sprintf("Nettoyage terminé : %d médias, %d lectures et %d événements associés supprimés. Sauvegarde : %s", deleted.Media, deleted.History, deleted.Telemetry, backupName)})
 }
 

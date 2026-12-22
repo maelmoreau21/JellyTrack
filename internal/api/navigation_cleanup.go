@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 )
 
 type cleanupNavigationMedia struct {
@@ -25,17 +24,15 @@ type cleanupNavigationMedia struct {
 	Completion         float64 `json:"maxCompletion"`
 	LastPlayed         string  `json:"lastPlayed"`
 	parent, collection string
-	plays              int64
 	bestWatched        int64
 }
 
-// Read-only data for the three historic nested cleanup panels. Go's existing
-// cleanup actions remain separate and retain their original API contracts.
-func (h *Handler) navigationCleanup(w http.ResponseWriter, r *http.Request) {
+// cleanupCategories lists the abandoned and duplicated media. Never watched
+// media come from adminCleanup, which knows the date they were added.
+func (h *Handler) cleanupCategories(r *http.Request) (abandoned, duplicates []cleanupNavigationMedia, err error) {
 	rows, err := h.db.QueryContext(r.Context(), `SELECT "id","serverId","jellyfinMediaId","title","type",COALESCE("libraryName",''),COALESCE("resolution",''),"createdAt",COALESCE("durationMs",0),COALESCE("size",0),COALESCE("parentId",''),COALESCE("collectionType",'') FROM "Media"`)
 	if err != nil {
-		jsonError(w, 500, "Impossible de lire les médias.")
-		return
+		return nil, nil, err
 	}
 	items := map[string]*cleanupNavigationMedia{}
 	byJellyfin := map[string]*cleanupNavigationMedia{}
@@ -43,8 +40,7 @@ func (h *Handler) navigationCleanup(w http.ResponseWriter, r *http.Request) {
 		m := &cleanupNavigationMedia{}
 		if err := rows.Scan(&m.ID, &m.ServerID, &m.JellyfinMediaID, &m.Title, &m.Type, &m.Library, &m.Resolution, &m.CreatedAt, &m.Duration, &m.Size, &m.parent, &m.collection); err != nil {
 			rows.Close()
-			jsonError(w, 500, "Impossible de lire les médias.")
-			return
+			return nil, nil, err
 		}
 		items[m.ID] = m
 		byJellyfin[m.ServerID+"\x00"+m.JellyfinMediaID] = m
@@ -52,25 +48,21 @@ func (h *Handler) navigationCleanup(w http.ResponseWriter, r *http.Request) {
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		jsonError(w, 500, "Impossible de lire les médias.")
-		return
+		return nil, nil, err
 	}
-	history, err := h.db.QueryContext(r.Context(), `SELECT "mediaId",COALESCE("userId",'anonymous'),COUNT(*),COALESCE(SUM(CASE WHEN "durationWatched">0 THEN "durationWatched" ELSE 0 END),0),MAX(CASE WHEN "durationWatched">0 THEN "startedAt" END) FROM "PlaybackHistory" GROUP BY "mediaId",COALESCE("userId",'anonymous')`)
+	history, err := h.db.QueryContext(r.Context(), `SELECT "mediaId",COALESCE("userId",'anonymous'),COALESCE(SUM(CASE WHEN "durationWatched">0 THEN "durationWatched" ELSE 0 END),0),MAX(CASE WHEN "durationWatched">0 THEN "startedAt" END) FROM "PlaybackHistory" GROUP BY "mediaId",COALESCE("userId",'anonymous')`)
 	if err != nil {
-		jsonError(w, 500, "Impossible de lire les lectures.")
-		return
+		return nil, nil, err
 	}
 	for history.Next() {
 		var id, user string
-		var count, watched int64
+		var watched int64
 		var last sql.NullString
-		if err := history.Scan(&id, &user, &count, &watched, &last); err != nil {
+		if err := history.Scan(&id, &user, &watched, &last); err != nil {
 			history.Close()
-			jsonError(w, 500, "Impossible de lire les lectures.")
-			return
+			return nil, nil, err
 		}
 		if m := items[id]; m != nil {
-			m.plays += count
 			if watched > m.bestWatched {
 				m.bestWatched = watched
 			}
@@ -82,22 +74,7 @@ func (h *Handler) navigationCleanup(w http.ResponseWriter, r *http.Request) {
 	err = history.Err()
 	history.Close()
 	if err != nil {
-		jsonError(w, 500, "Impossible de lire les lectures.")
-		return
-	}
-	// Aggregate children's play counts within their server, through two ancestors.
-	childPlays := map[string]int64{}
-	for _, m := range items {
-		parent := m.parent
-		for level := 0; level < 2 && parent != ""; level++ {
-			key := m.ServerID + "\x00" + parent
-			childPlays[key] += m.plays
-			p := byJellyfin[key]
-			if p == nil {
-				break
-			}
-			parent = p.parent
-		}
+		return nil, nil, err
 	}
 	var settingsRaw sql.NullString
 	_ = h.db.QueryRowContext(r.Context(), `SELECT "resolutionThresholds" FROM "GlobalSettings" WHERE "id"='global'`).Scan(&settingsRaw)
@@ -105,21 +82,12 @@ func (h *Handler) navigationCleanup(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal([]byte(settingsRaw.String), &settings)
 	var rules map[string]json.RawMessage
 	_ = json.Unmarshal(settings["completionRules"], &rules)
-	ghosts, abandoned, duplicates := []cleanupNavigationMedia{}, []cleanupNavigationMedia{}, []cleanupNavigationMedia{}
 	groups := map[string][]*cleanupNavigationMedia{}
 	separators := regexp.MustCompile(`[\s\-_.:]+`)
-	cutoff := time.Now().AddDate(0, 0, -30)
 	for _, m := range items {
-		parentType := m.Type == "Movie" || m.Type == "Series" || m.Type == "MusicAlbum"
-		if parentType {
+		if m.Type == "Movie" || m.Type == "Series" {
 			key := m.Type + ":" + separators.ReplaceAllString(strings.ToLower(strings.TrimSpace(m.Title)), " ")
-			if m.Type != "MusicAlbum" {
-				groups[key] = append(groups[key], m)
-			}
-			created := cleanupCreatedTime(m.CreatedAt)
-			if !created.IsZero() && created.Before(cutoff) && m.plays == 0 && (m.Type == "Movie" || childPlays[m.ServerID+"\x00"+m.JellyfinMediaID] == 0) {
-				ghosts = append(ghosts, *m)
-			}
+			groups[key] = append(groups[key], m)
 		}
 		if m.Duration > 0 && m.bestWatched > 0 && (m.Type == "Movie" || m.Type == "Episode" || m.Type == "Audio") {
 			m.Completion = math.Min(100, float64(m.bestWatched)*100000/float64(m.Duration))
@@ -145,12 +113,6 @@ func (h *Handler) navigationCleanup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Items come from a map: break ties on ID so the order is stable.
-	sort.Slice(ghosts, func(i, j int) bool {
-		if ghosts[i].CreatedAt != ghosts[j].CreatedAt {
-			return ghosts[i].CreatedAt < ghosts[j].CreatedAt
-		}
-		return ghosts[i].ID < ghosts[j].ID
-	})
 	sort.Slice(abandoned, func(i, j int) bool {
 		if abandoned[i].Completion != abandoned[j].Completion {
 			return abandoned[i].Completion < abandoned[j].Completion
@@ -163,16 +125,7 @@ func (h *Handler) navigationCleanup(w http.ResponseWriter, r *http.Request) {
 		}
 		return duplicates[i].ID < duplicates[j].ID
 	})
-	jsonResponse(w, 200, map[string]any{"ghostMedia": ghosts, "abandonedMedia": abandoned, "duplicateMedia": duplicates})
-}
-
-func cleanupCreatedTime(value string) time.Time {
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05"} {
-		if t, err := time.Parse(layout, value); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
+	return abandoned, duplicates, nil
 }
 
 func cleanupAbandoned(m *cleanupNavigationMedia, rules map[string]json.RawMessage) bool {

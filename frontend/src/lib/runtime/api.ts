@@ -4,10 +4,12 @@ export interface ApiState {
   pageController?: AbortController | null;
 }
 export type ApiRequestOptions = Omit<RequestInit, 'body'> & { body?: BodyInit | Record<string, unknown> | unknown[] | null; timeoutMs?: number };
-// Reads must answer quickly. Mutations (imports, backups, repairs) get a longer
-// bound; the Go server already caps a request at its 30 s write timeout.
+// Reads must answer quickly; mutations get a longer bound.
 const GET_TIMEOUT_MS = 30000;
 const MUTATION_TIMEOUT_MS = 120000;
+// Work on the whole database or library: same limit as the Go server (allowLongRequest).
+const LONG_TIMEOUT_MS = 30 * 60000;
+const LONG_REQUEST = /^\/api\/(backup\/|sync$|me\/server\/sync$|admin\/(consolidate-history|integrity-cleanup|repair-library-names|cleanup-unassigned-history|users\/sync-deleted)$)/;
 export function createAPI(state: ApiState, updateUserUI: () => unknown, navigate: (path: string) => unknown) {
   // The timer stays armed until `consume` finishes, so a stalled JSON body is
   // bounded too, not only the response headers.
@@ -23,7 +25,7 @@ export function createAPI(state: ApiState, updateUserUI: () => unknown, navigate
     if (state.user?.csrfToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) headers.set('X-CSRF-Token', state.user.csrfToken);
     const opts: RequestInit = { ...rest, headers, body: body as BodyInit | null | undefined };
     if (!opts.signal && method === 'GET' && state.pageController) opts.signal = state.pageController.signal;
-    const timeoutMs = requestedTimeout ?? (method === 'GET' ? GET_TIMEOUT_MS : MUTATION_TIMEOUT_MS);
+    const timeoutMs = requestedTimeout ?? (method === 'GET' ? GET_TIMEOUT_MS : LONG_REQUEST.test(url) ? LONG_TIMEOUT_MS : MUTATION_TIMEOUT_MS);
     const sourceSignal = opts.signal;
     const controller = new AbortController();
     let timedOut = false;
@@ -38,7 +40,7 @@ export function createAPI(state: ApiState, updateUserUI: () => unknown, navigate
         state.user = null;
         updateUserUI();
         navigate('/login');
-        throw new Error('Session expirée');
+        throw new Error(state.locale === 'fr' ? 'Session expirée' : 'Session expired');
       }
       return await consume(response);
     } catch (error) {

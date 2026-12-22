@@ -202,28 +202,23 @@ func TestMediaRecoveryBingeRequiresActualRunsAndNoFakeSuggestions(t *testing.T) 
 	}
 }
 
-func TestAcquisitionSuggestionsPreserveHistoricalHeuristicsAndMeasuredDemand(t *testing.T) {
+func TestAcquisitionSuggestionsOnlyShowMeasuredDemand(t *testing.T) {
 	genre := map[string]any{"kind": "genre", "name": "Drama", "hours": 2.0, "percentage": 20.0, "plays": 4.0}
-	dominant := recoveredAcquisitionSuggestion(genre, 0, 10)
-	if dominant["scorePercent"] != float64(70) || dominant["category"] != "Genre Dominant" || dominant["title"] != "Enrichir la collection Drama" || dominant["scoreKind"] != "historical_heuristic" || genre["scorePercent"] != nil {
-		t.Fatalf("dominant score fields or immutable demand lost: %+v %+v", dominant, genre)
+	got := acquisitionSuggestion(genre, 10)
+	if got["scorePercent"] != float64(20) || got["scoreKind"] != "watch_share" || got["title"] != "Enrichir la collection Drama" || genre["scorePercent"] != nil {
+		t.Fatalf("score must be the share of time watched: %+v (demand %+v)", got, genre)
 	}
-	trend := recoveredAcquisitionSuggestion(genre, 1, 10)
-	if trend["scorePercent"] != float64(50) || trend["badge"] != "Tendance Forte" {
-		t.Fatalf("trend score: %+v", trend)
+	artist := acquisitionSuggestion(map[string]any{"kind": "artist", "name": "Artist", "hours": 1.2, "plays": 3.0}, 10)
+	if artist["scorePercent"] != float64(12) || artist["category"] != "Artiste" {
+		t.Fatalf("artist score: %+v", artist)
 	}
-	genre["hours"] = 10.0
-	if recoveredAcquisitionSuggestion(genre, 0, 10)["scorePercent"] != float64(99) || recoveredAcquisitionSuggestion(genre, 1, 10)["scorePercent"] != float64(85) {
-		t.Fatal("historical score maximums lost")
-	}
-	artist := recoveredAcquisitionSuggestion(map[string]any{"kind": "artist", "name": "Artist", "hours": 1.2, "plays": 3.0}, 0, 10)
-	if artist["scorePercent"] != 92 || artist["badge"] != "Favori Utilisateurs" {
-		t.Fatalf("artist heuristic lost: %+v", artist)
+	if empty := acquisitionSuggestion(genre, 0); empty["scorePercent"] != float64(0) {
+		t.Fatalf("score without history: %+v", empty)
 	}
 	_, taste := recoveredMediaInsights([]map[string]any{{"durationWatched": int64(3600), "type": "Movie", "genres": []string{"Drama"}, "artist": "Artist"}})
 	suggestions := taste["acquisitionSuggestions"].([]map[string]any)
 	demand := taste["demandSuggestions"].([]map[string]any)
-	if len(suggestions) != 2 || len(demand) != 2 || suggestions[0]["scoreKind"] != "historical_heuristic" || demand[0]["scorePercent"] != nil || demand[0]["hours"] != float64(1) {
+	if len(suggestions) != 2 || len(demand) != 2 || suggestions[0]["scoreKind"] != "watch_share" || demand[0]["scorePercent"] != nil || demand[0]["hours"] != float64(1) {
 		t.Fatalf("Go measured demand lost: %+v", taste)
 	}
 	_, empty := recoveredMediaInsights(nil)

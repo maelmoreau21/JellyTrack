@@ -40,16 +40,6 @@ func syncIdentity(ctx context.Context, db *sql.DB, driver, table, column, server
 	return compact[:8] + "-" + compact[8:12] + "-" + compact[12:16] + "-" + compact[16:20] + "-" + compact[20:], nil
 }
 
-func syncArrayValue(driver string, values []string, encoded []byte) any {
-	if driver == "postgres" {
-		if values == nil {
-			values = []string{}
-		}
-		return values
-	}
-	return string(encoded)
-}
-
 func providerJSON(ids map[string]string) string {
 	if ids == nil {
 		return "{}"

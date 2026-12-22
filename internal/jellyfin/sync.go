@@ -199,10 +199,6 @@ func SyncOne(ctx context.Context, db *sql.DB, driver string, serverID, jellyfinI
 				collection = "books"
 			}
 		}
-		genres, _ := json.Marshal(item.Genres)
-		directors, _ := json.Marshal(item.Directors)
-		actors, _ := json.Marshal(item.Actors)
-		studios, _ := json.Marshal(item.Studios)
 		var size any
 		var resolution any
 		for _, source := range item.MediaSources {
@@ -245,7 +241,7 @@ func SyncOne(ctx context.Context, db *sql.DB, driver string, serverID, jellyfinI
 		if item.AlbumArtist != "" {
 			artist = item.AlbumArtist
 		}
-		_, e := db.ExecContext(ctx, database.Bind(`INSERT INTO "Media" ("id","serverId","jellyfinMediaId","title","type","collectionType","libraryName","genres","durationMs","size","directors","actors","studios","parentId","artist","dateAdded","resolution","providerIds") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT("jellyfinMediaId","serverId") DO UPDATE SET "isAvailable"=1,"providerIds"=CASE WHEN excluded."providerIds"='{}' THEN "Media"."providerIds" ELSE excluded."providerIds" END,"title"=excluded."title","type"=excluded."type","collectionType"=COALESCE(excluded."collectionType","Media"."collectionType"),"libraryName"=COALESCE(excluded."libraryName","Media"."libraryName"),"genres"=excluded."genres","durationMs"=COALESCE(excluded."durationMs","Media"."durationMs"),"size"=COALESCE(excluded."size","Media"."size"),"directors"=excluded."directors","actors"=excluded."actors","studios"=excluded."studios","parentId"=COALESCE(excluded."parentId","Media"."parentId"),"artist"=COALESCE(excluded."artist","Media"."artist"),"dateAdded"=COALESCE(excluded."dateAdded","Media"."dateAdded"),"resolution"=COALESCE(excluded."resolution","Media"."resolution"),"updatedAt"=CURRENT_TIMESTAMP`, driver), stableID("med", serverID+":"+item.ID), serverID, item.ID, firstNonEmpty(item.Name, "Unknown"), item.Type, col, lib, syncArrayValue(driver, item.Genres, genres), duration, size, syncArrayValue(driver, item.Directors, directors), syncArrayValue(driver, item.Actors, actors), syncArrayValue(driver, item.Studios, studios), par, artist, dateAdded, res, providerJSON(item.ProviderIDs))
+		_, e := db.ExecContext(ctx, database.Bind(`INSERT INTO "Media" ("id","serverId","jellyfinMediaId","title","type","collectionType","libraryName","genres","durationMs","size","directors","actors","studios","parentId","artist","dateAdded","resolution","providerIds") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT("jellyfinMediaId","serverId") DO UPDATE SET "isAvailable"=1,"providerIds"=CASE WHEN excluded."providerIds"='{}' THEN "Media"."providerIds" ELSE excluded."providerIds" END,"title"=excluded."title","type"=excluded."type","collectionType"=COALESCE(excluded."collectionType","Media"."collectionType"),"libraryName"=COALESCE(excluded."libraryName","Media"."libraryName"),"genres"=excluded."genres","durationMs"=COALESCE(excluded."durationMs","Media"."durationMs"),"size"=COALESCE(excluded."size","Media"."size"),"directors"=excluded."directors","actors"=excluded."actors","studios"=excluded."studios","parentId"=COALESCE(excluded."parentId","Media"."parentId"),"artist"=COALESCE(excluded."artist","Media"."artist"),"dateAdded"=COALESCE(excluded."dateAdded","Media"."dateAdded"),"resolution"=COALESCE(excluded."resolution","Media"."resolution"),"updatedAt"=CURRENT_TIMESTAMP`, driver), stableID("med", serverID+":"+item.ID), serverID, item.ID, firstNonEmpty(item.Name, "Unknown"), item.Type, col, lib, database.ListValue(driver, item.Genres), duration, size, database.ListValue(driver, item.Directors), database.ListValue(driver, item.Actors), database.ListValue(driver, item.Studios), par, artist, dateAdded, res, providerJSON(item.ProviderIDs))
 		if e != nil {
 			return fmt.Errorf("save media %q: %w", item.ID, e)
 		}

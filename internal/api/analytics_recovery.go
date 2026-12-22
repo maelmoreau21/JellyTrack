@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/maelmoreau21/jellytrack/internal/auth"
+	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/history"
 )
@@ -104,12 +105,13 @@ func (h *Handler) wrappedAccounts(w http.ResponseWriter, r *http.Request, uid, u
 		jsonError(w, 400, "Catégorie invalide.")
 		return
 	}
-	query := `SELECT p."serverId",p."durationWatched",p."startedAt",p."clientName",p."deviceName",m."id",m."jellyfinMediaId",m."title",m."type",m."genres",m."artist",parent."id",parent."title",parent."type",grand."id",grand."title",grand."type"
+	location := config.Location()
+	query := `SELECT p."serverId",p."durationWatched",p."startedAt",p."clientName",p."deviceName",m."id",m."jellyfinMediaId",m."title",m."type",` + database.ListText(h.driver, `m."genres"`) + `,m."artist",parent."id",parent."title",parent."type",grand."id",grand."title",grand."type"
  FROM "PlaybackHistory" p JOIN "Media" m ON m."id"=p."mediaId" AND m."serverId"=p."serverId"
  LEFT JOIN "Media" parent ON parent."id"=COALESCE((SELECT pm."id" FROM "Media" pm WHERE pm."serverId"=m."serverId" AND pm."id"=m."parentId"),(SELECT pm."id" FROM "Media" pm WHERE pm."serverId"=m."serverId" AND pm."jellyfinMediaId"=m."parentId"))
  LEFT JOIN "Media" grand ON grand."id"=COALESCE((SELECT gm."id" FROM "Media" gm WHERE gm."serverId"=parent."serverId" AND gm."id"=parent."parentId"),(SELECT gm."id" FROM "Media" gm WHERE gm."serverId"=parent."serverId" AND gm."jellyfinMediaId"=parent."parentId"))
  WHERE (` + scope + `) AND p."startedAt">=? AND p."startedAt"<? AND ` + history.ZappingClause("p") + ` AND ` + excludedLibrariesClause(h.driver, "m")
-	rows, err := h.db.QueryContext(r.Context(), database.Bind(query, h.driver), append(append([]any{}, scopeArgs...), time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339), time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))...)
+	rows, err := h.db.QueryContext(r.Context(), database.Bind(query, h.driver), append(append([]any{}, scopeArgs...), time.Date(year, 1, 1, 0, 0, 0, 0, location).UTC().Format(time.RFC3339), time.Date(year+1, 1, 1, 0, 0, 0, 0, location).UTC().Format(time.RFC3339))...)
 	if err != nil {
 		jsonError(w, 500, "Impossible de charger le Wrapped.")
 		return
@@ -201,11 +203,9 @@ func (h *Handler) wrappedAccounts(w http.ResponseWriter, r *http.Request, uid, u
 		} else if client.Valid && client.String != "" {
 			add("devices", client.String, client.String, "", "", duration)
 		}
-		date, dateErr := time.Parse(time.RFC3339Nano, started)
-		if dateErr != nil {
-			date, dateErr = time.Parse("2006-01-02 15:04:05", started)
-		}
+		date, dateErr := database.ParseTime(started)
 		if dateErr == nil {
+			date = date.In(location)
 			days[int(date.Weekday())]++
 			hours[date.Hour()]++
 			months[int(date.Month())-1]++

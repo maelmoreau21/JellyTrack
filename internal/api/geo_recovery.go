@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/geoip"
 )
 
@@ -38,6 +40,9 @@ func (h *Handler) recoveredGeoStats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		total += count
+		if seen, err := database.ParseTime(last); err == nil {
+			last = seen.UTC().Format(time.RFC3339)
+		}
 		country, city, kind := resolver.Recorded(country, city, address)
 		if kind == "local" {
 			local += count
@@ -69,7 +74,10 @@ func (h *Handler) recoveredGeoStats(w http.ResponseWriter, r *http.Request) {
 			countries[entry.Country] += entry.Sessions
 		}
 	}
-	sort.Slice(locations, func(i, j int) bool { return locations[i].Sessions > locations[j].Sessions })
+	sort.Slice(locations, func(i, j int) bool {
+		a, b := locations[i], locations[j]
+		return a.Sessions > b.Sessions || a.Sessions == b.Sessions && a.Kind+a.Country+a.City < b.Kind+b.Country+b.City
+	})
 	countryList := []map[string]any{}
 	for country, count := range countries {
 		cities := []string{}
@@ -80,7 +88,10 @@ func (h *Handler) recoveredGeoStats(w http.ResponseWriter, r *http.Request) {
 		}
 		countryList = append(countryList, map[string]any{"name": country, "sessions": count, "cities": cities})
 	}
-	sort.Slice(countryList, func(i, j int) bool { return countryList[i]["sessions"].(int64) > countryList[j]["sessions"].(int64) })
+	sort.Slice(countryList, func(i, j int) bool {
+		a, b := countryList[i], countryList[j]
+		return a["sessions"].(int64) > b["sessions"].(int64) || a["sessions"] == b["sessions"] && a["name"].(string) < b["name"].(string)
+	})
 	message := ""
 	if lookupErr != nil && missing > 0 {
 		message = "Base GeoIP absente ou illisible : les IP publiques sans localisation enregistrée ne peuvent pas être situées. Les connexions locales sont distinguées."

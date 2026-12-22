@@ -130,11 +130,11 @@ func TestForwardedOriginRequiresTrustedPeerAndRemoteAdminIsNotGlobal(t *testing.
 	r.RemoteAddr = "203.0.113.10:2000"
 	r.Header.Set("X-Forwarded-Host", "attacker.example")
 	r.Header.Set("Origin", "https://attacker.example")
-	if sameOrigin(r) {
+	if SameOrigin(r) {
 		t.Fatal("untrusted forwarded origin accepted")
 	}
 	r.RemoteAddr = "10.0.0.2:2000"
-	if !sameOrigin(r) {
+	if !SameOrigin(r) {
 		t.Fatal("trusted proxy rejected")
 	}
 	p := Principal{Role: "admin", AuthServerID: "secondary", AuthMethod: "jellyfin"}

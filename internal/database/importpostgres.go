@@ -24,7 +24,9 @@ type ImportCount struct {
 
 var importTables = []string{
 	"Server",
+	"ServerConnectionState",
 	"User",
+	"PersonAccount",
 	"Media",
 	"PlaybackHistory",
 	"TelemetryEvent",

@@ -68,8 +68,6 @@
   const locales = [['fr','Français','🇫🇷'],['en','English','🇬🇧'],['de','Deutsch','🇩🇪'],['es','Español','🇪🇸'],['it','Italiano','🇮🇹'],['nl','Nederlands','🇳🇱'],['pl','Polski','🇵🇱'],['pt-BR','Português (BR)','🇧🇷'],['ru','Русский','🇷🇺'],['zh','中文','🇨🇳']];
   let config;
   let searchGeneration = 0;
-  let healthGeneration = 0;
-  const healthCounts = { cleanup: 0, security: 0 };
   const nav = window.JellyTrackNavigation = {
     icon,
     controller: null,
@@ -121,48 +119,6 @@
         finally {button.disabled=false;}
       });
       container.firstElementChild.appendChild(form);
-    },
-    async healthPage(renderHealth, tab='cleanup') {
-      const generation=++healthGeneration;
-      const e=config.escape,t=config.t,fr=config.locale().startsWith('fr');
-      const main=document.getElementById('app-main');
-      const panels=[['cleanup',fr?'Nettoyage & Stockage':'Media Cleanup','eraser'],['security',fr?'Sécurité & Anomalies':'Security & Alerts','shieldAlert'],['logs',fr?'Moteur & Logs':'Logs & Engine','activity']];
-      if(tab!=='cleanup') {
-        await renderHealth(tab==='security'?'logs':'system');
-        if(!main.isConnected||generation!==healthGeneration)return;
-        main.querySelector('.admin-tabs-nav')?.remove();
-      } else {
-        main.innerHTML=`<div class="page-header"><h1 class="page-title">${icon('health')}${e(t('nav.logHealth'))}</h1></div><section class="historical-cleanup"><h2>${e(fr?'Nettoyage Intelligent & Optimisation':'Smart Media Cleanup & Hygiene')}</h2><div id="cleanup-navigation-content"></div></section>`;
-      }
-      const tabs=document.createElement('div');
-      tabs.className='segmented-control historical-health-tabs'; tabs.setAttribute('role','tablist');
-      tabs.innerHTML=panels.map(([value,label,img])=>`<button type="button" role="tab" tabindex="${value===tab?'0':'-1'}" class="segment-btn ${value===tab?'active':''}" aria-selected="${value===tab}" data-health-panel="${value}">${icon(img)}${e(label)}${value!=='logs'?`<span class="badge health-count health-count-${value}" ${healthCounts[value]?'':'hidden'}>${healthCounts[value]}</span>`:''}</button>`).join('');
-      main.querySelector('.page-header').after(tabs);
-      tabs.addEventListener('click',event=>{const button=event.target.closest('[data-health-panel]');if(button)this.healthPage(renderHealth,button.dataset.healthPanel);});
-      const nextTab=(event,buttons)=>{
-        if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-        event.preventDefault();const index=buttons.indexOf(event.target);
-        return buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:buttons.length-1))%buttons.length];
-      };
-      tabs.addEventListener('keydown',async event=>{const next=nextTab(event,Array.from(tabs.querySelectorAll('[data-health-panel]')));if(next){const panel=next.dataset.healthPanel;await this.healthPage(renderHealth,panel);main.querySelector(`[data-health-panel="${panel}"]`)?.focus();}});
-      const updateCount=(panel,count)=>{healthCounts[panel]=count;const badge=tabs.querySelector('.health-count-'+panel);badge.textContent=count;badge.hidden=count===0;};
-      config.getJSON('/api/admin/security/audit').then(data=>{if(tabs.isConnected&&generation===healthGeneration)updateCount('security',(data.anomalies||[]).length);}).catch(()=>{});
-      if(tab!=='cleanup')return;
-      const container=main.querySelector('#cleanup-navigation-content');
-      try {
-        const data=await config.getJSON('/api/admin/cleanup');
-        if(!main.isConnected||!container.isConnected)return;
-        updateCount('cleanup',(data.ghostMedia||[]).length);
-        const categories=[['ghosts','ghostMedia',t('cleanup.ghostMedia')],['abandoned','abandonedMedia',t('cleanup.abandonedMedia')],['duplicates','duplicateMedia','Doublons']];
-        container.innerHTML=`<div class="segmented-control historical-cleanup-tabs" role="tablist">${categories.map(([value,key,label],i)=>`<button class="segment-btn ${i===0?'active':''}" type="button" role="tab" aria-selected="${i===0}" data-cleanup-panel="${value}">${icon(['ghost','heartCrack','copy'][i])}${e(label)} <span class="badge">${(data[key]||[]).length}</span></button>`).join('')}</div>`+categories.map(([value,key,label],i)=>`<div class="card table-wrapper" role="tabpanel" data-cleanup-content="${value}" ${i?'hidden':''}><table class="table"><thead><tr><th>${e(t('cleanup.colTitle'))}</th><th>${e(t('wrapped.type'))}</th><th>${e(t(value==='abandoned'?'cleanup.colMaxCompletion':'media.libraries'))}</th></tr></thead><tbody>${(data[key]||[]).map(item=>`<tr><td><a data-link href="/media/${encodeURIComponent(item.id)}">${e(item.title)}</a></td><td>${e(item.type)}</td><td>${value==='abandoned'?Math.round(item.maxCompletion)+'%':e(item.libraryName)}</td></tr>`).join('')||`<tr><td colspan="3">${e(t('common.noData'))}</td></tr>`}</tbody></table></div>`).join('');
-        container.addEventListener('click',event=>{
-          const button=event.target.closest('[data-cleanup-panel]');if(!button)return;
-          container.querySelectorAll('[data-cleanup-panel]').forEach(el=>{const active=el===button;el.classList.toggle('active',active);el.setAttribute('aria-selected',String(active));el.tabIndex=active?0:-1;});
-          container.querySelectorAll('[data-cleanup-content]').forEach(el=>{el.hidden=el.dataset.cleanupContent!==button.dataset.cleanupPanel;});
-        });
-        container.querySelectorAll('[data-cleanup-panel]').forEach((el,i)=>{el.tabIndex=i===0?0:-1;});
-        container.querySelector('[role=tablist]').addEventListener('keydown',event=>{const next=nextTab(event,Array.from(container.querySelectorAll('[data-cleanup-panel]')));if(next){next.focus();next.click();}});
-      } catch(error) { if(container.isConnected)container.textContent=error.message; }
     },
   };
 })();

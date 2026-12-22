@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/history"
 	"github.com/maelmoreau21/jellytrack/internal/media"
@@ -104,7 +105,7 @@ type PeakPrediction struct {
 
 // GetGranularAnalysis aggregates fine-grained data for GranularAnalysis.
 func GetGranularAnalysis(ctx context.Context, db *sql.DB, driver string, filter DashboardFilter) (GranularResult, error) {
-	whereClauses, args, since, daysCount, err := analyticsConditions(filter, time.Now().UTC())
+	whereClauses, args, since, daysCount, err := analyticsConditions(filter, time.Now().In(config.Location()))
 	if err != nil {
 		return GranularResult{}, err
 	}
@@ -129,6 +130,7 @@ func GetGranularAnalysis(ctx context.Context, db *sql.DB, driver string, filter 
 	}
 	defer rows.Close()
 
+	location := config.Location()
 	dailyMap := make(map[string]map[string]any)
 	var dailyKeys []string
 	if since != nil && daysCount > 0 && daysCount <= 366 {
@@ -172,17 +174,11 @@ func GetGranularAnalysis(ctx context.Context, db *sql.DB, driver string, filter 
 		var startedStr, audioLang, subLang, subCodec, libName, title, mediaID, mediaType string
 		var durSec, mediaDurMs int64
 		if rows.Scan(&startedStr, &durSec, &mediaID, &audioLang, &subLang, &subCodec, &libName, &mediaDurMs, &title, &mediaType) == nil {
-			t, pErr := time.Parse(time.RFC3339Nano, startedStr)
-			if pErr != nil {
-				t, pErr = time.Parse("2006-01-02 15:04:05", startedStr)
-			}
-			if pErr != nil {
-				t, pErr = time.Parse(time.RFC3339, startedStr)
-			}
+			t, pErr := database.ParseTime(startedStr)
 			if pErr != nil {
 				continue
 			}
-			t = t.UTC()
+			t = t.In(location)
 
 			collectionSet[libName] = true
 			dayKey := t.Format("2006-01-02")
@@ -330,7 +326,9 @@ func GetGranularAnalysis(ctx context.Context, db *sql.DB, driver string, filter 
 			Completion: avg,
 		})
 	}
-	sort.Slice(dropOffData, func(i, j int) bool { return dropOffData[i].Completion > dropOffData[j].Completion })
+	sort.Slice(dropOffData, func(i, j int) bool {
+		return dropOffData[i].Completion > dropOffData[j].Completion || dropOffData[i].Completion == dropOffData[j].Completion && dropOffData[i].Time < dropOffData[j].Time
+	})
 
 	dropSegments := []DashboardNamedValue{
 		{Name: "skipped", Value: float64(dropSkipped)},
@@ -354,7 +352,9 @@ func GetGranularAnalysis(ctx context.Context, db *sql.DB, driver string, filter 
 			Count:      md.sessions,
 		})
 	}
-	sort.Slice(abandonedList, func(i, j int) bool { return abandonedList[i].Completion < abandonedList[j].Completion })
+	sort.Slice(abandonedList, func(i, j int) bool {
+		return abandonedList[i].Completion < abandonedList[j].Completion || abandonedList[i].Completion == abandonedList[j].Completion && abandonedList[i].MediaID < abandonedList[j].MediaID
+	})
 	if len(abandonedList) > 5 {
 		abandonedList = abandonedList[:5]
 	}
@@ -363,7 +363,9 @@ func GetGranularAnalysis(ctx context.Context, db *sql.DB, driver string, filter 
 	for lang, cnt := range audioMap {
 		audioData = append(audioData, DashboardNamedValue{Name: lang, Value: float64(cnt)})
 	}
-	sort.Slice(audioData, func(i, j int) bool { return audioData[i].Value > audioData[j].Value })
+	sort.Slice(audioData, func(i, j int) bool {
+		return audioData[i].Value > audioData[j].Value || audioData[i].Value == audioData[j].Value && audioData[i].Name < audioData[j].Name
+	})
 	if len(audioData) > 6 {
 		audioData = audioData[:6]
 	}
@@ -372,7 +374,9 @@ func GetGranularAnalysis(ctx context.Context, db *sql.DB, driver string, filter 
 	for lang, cnt := range subtitleMap {
 		subtitleData = append(subtitleData, DashboardNamedValue{Name: lang, Value: float64(cnt)})
 	}
-	sort.Slice(subtitleData, func(i, j int) bool { return subtitleData[i].Value > subtitleData[j].Value })
+	sort.Slice(subtitleData, func(i, j int) bool {
+		return subtitleData[i].Value > subtitleData[j].Value || subtitleData[i].Value == subtitleData[j].Value && subtitleData[i].Name < subtitleData[j].Name
+	})
 	if len(subtitleData) > 6 {
 		subtitleData = subtitleData[:6]
 	}
@@ -407,7 +411,7 @@ func GetGranularAnalysis(ctx context.Context, db *sql.DB, driver string, filter 
 
 // GetNetworkAnalysis aggregates data for NetworkAnalysis view.
 func GetNetworkAnalysis(ctx context.Context, db *sql.DB, driver string, filter DashboardFilter) (NetworkResult, error) {
-	whereClauses, args, _, _, err := analyticsConditions(filter, time.Now().UTC())
+	whereClauses, args, _, _, err := analyticsConditions(filter, time.Now().In(config.Location()))
 	if err != nil {
 		return NetworkResult{}, err
 	}
@@ -448,23 +452,18 @@ func GetNetworkAnalysis(ctx context.Context, db *sql.DB, driver string, filter D
 	}
 	coupableMap := make(map[string]*coupableInfo)
 
+	location := config.Location()
 	for rows.Next() {
 		var id, playMethod, clientName, deviceName, audioCodec, subLang, subCodec, startedStr, title, mType, res string
 		var durSec int64
 		if rows.Scan(&id, &playMethod, &clientName, &deviceName, &audioCodec, &subLang, &subCodec, &startedStr, &durSec, &title, &mType, &res) == nil {
-			t, pErr := time.Parse(time.RFC3339Nano, startedStr)
-			if pErr != nil {
-				t, pErr = time.Parse("2006-01-02 15:04:05", startedStr)
-			}
-			if pErr != nil {
-				t, pErr = time.Parse(time.RFC3339, startedStr)
-			}
+			t, pErr := database.ParseTime(startedStr)
 			if pErr != nil {
 				continue
 			}
 
 			totalSessions++
-			hr := t.Hour()
+			hr := t.In(location).Hour()
 			methodLower := strings.ToLower(playMethod)
 
 			ct, ctEx := clientTranscodeMap[clientName]
@@ -624,7 +623,9 @@ func GetNetworkAnalysis(ctx context.Context, db *sql.DB, driver string, filter D
 			AllReasons:  allReasons,
 		})
 	}
-	sort.Slice(coupableTable, func(i, j int) bool { return coupableTable[i].Count > coupableTable[j].Count })
+	sort.Slice(coupableTable, func(i, j int) bool {
+		return coupableTable[i].Count > coupableTable[j].Count || coupableTable[i].Count == coupableTable[j].Count && coupableTable[i].FullTitle < coupableTable[j].FullTitle
+	})
 	if len(coupableTable) > 10 {
 		coupableTable = coupableTable[:10]
 	}
@@ -646,8 +647,8 @@ func GetNetworkAnalysis(ctx context.Context, db *sql.DB, driver string, filter D
 
 // GetPeakPredictions computes predicted sessions for upcoming slots based on 4-week EMA patterns.
 func GetPeakPredictions(ctx context.Context, db *sql.DB, driver string) ([]PeakPrediction, error) {
-	now := time.Now().UTC()
-	fourWeeksAgo := now.AddDate(0, 0, -28).Format(time.RFC3339Nano)
+	now := time.Now().In(config.Location())
+	fourWeeksAgo := now.AddDate(0, 0, -28).UTC().Format(time.RFC3339Nano)
 
 	rows, err := db.QueryContext(ctx, database.Bind(`
 		SELECT "startedAt"
@@ -670,15 +671,9 @@ func GetPeakPredictions(ctx context.Context, db *sql.DB, driver string) ([]PeakP
 	for rows.Next() {
 		var sStr string
 		if rows.Scan(&sStr) == nil {
-			t, pErr := time.Parse(time.RFC3339Nano, sStr)
-			if pErr != nil {
-				t, pErr = time.Parse("2006-01-02 15:04:05", sStr)
-			}
-			if pErr != nil {
-				t, pErr = time.Parse(time.RFC3339, sStr)
-			}
+			t, pErr := database.ParseTime(sStr)
 			if pErr == nil {
-				t = t.UTC()
+				t = t.In(now.Location())
 				dow := int(t.Weekday())
 				hr := t.Hour()
 				weeksAgo := int(now.Sub(t).Hours() / (24 * 7))
@@ -737,7 +732,11 @@ func GetPeakPredictions(ctx context.Context, db *sql.DB, driver string) ([]PeakP
 	}
 
 	sort.Slice(predictions, func(i, j int) bool {
-		return predictions[i].PredictedSessions > predictions[j].PredictedSessions
+		a, b := predictions[i], predictions[j]
+		if a.PredictedSessions != b.PredictedSessions {
+			return a.PredictedSessions > b.PredictedSessions
+		}
+		return a.DayOfWeek*24+a.Hour < b.DayOfWeek*24+b.Hour
 	})
 
 	if len(predictions) > 24 {
@@ -782,9 +781,19 @@ type ClientStatItem struct {
 	Count      int64  `json:"count"`
 }
 
+// creditsSQL selects the credits of a playback as JSON text. An episode without
+// its own credits uses those of its season, then of its series.
+func creditsSQL(driver, column string) string {
+	list := func(table string) string {
+		return `NULLIF(` + database.ListText(driver, table+`."`+column+`"`) + `,'[]')`
+	}
+	return `COALESCE(` + list("m") + `,CASE WHEN m."type"='Episode' THEN COALESCE(CASE WHEN parent."type" IN ('Season','Series') THEN ` + list("parent") +
+		` END,CASE WHEN grandparent."type"='Series' THEN ` + list("grandparent") + ` END) END,'[]')`
+}
+
 // GetDetailedDeepInsights computes comprehensive deep analytics for media, genres, and clients.
 func GetDetailedDeepInsights(ctx context.Context, db *sql.DB, driver string, filter DashboardFilter) (DetailedDeepInsights, error) {
-	whereClauses, args, _, _, err := analyticsConditions(filter, time.Now().UTC())
+	whereClauses, args, _, _, err := analyticsConditions(filter, time.Now().In(config.Location()))
 	if err != nil {
 		return DetailedDeepInsights{}, err
 	}
@@ -797,8 +806,8 @@ func GetDetailedDeepInsights(ctx context.Context, db *sql.DB, driver string, fil
 		       COALESCE(p."audioLanguage", ''), COALESCE(p."subtitleLanguage", ''),
 		       p."durationWatched",
 		       COALESCE(m."title", 'Unknown'), COALESCE(m."type", 'Unknown'),
-		       COALESCE(m."resolution", 'Unknown'), COALESCE(m."genres", '[]'),
-		       COALESCE(NULLIF(NULLIF(CAST(m."directors" AS TEXT),'[]'),'{}'),CASE WHEN m."type"='Episode' THEN COALESCE(CASE WHEN parent."type" IN ('Season','Series') THEN NULLIF(NULLIF(CAST(parent."directors" AS TEXT),'[]'),'{}') END,CASE WHEN grandparent."type"='Series' THEN NULLIF(NULLIF(CAST(grandparent."directors" AS TEXT),'[]'),'{}') END) END,'[]'), COALESCE(NULLIF(NULLIF(CAST(m."actors" AS TEXT),'[]'),'{}'),CASE WHEN m."type"='Episode' THEN COALESCE(CASE WHEN parent."type" IN ('Season','Series') THEN NULLIF(NULLIF(CAST(parent."actors" AS TEXT),'[]'),'{}') END,CASE WHEN grandparent."type"='Series' THEN NULLIF(NULLIF(CAST(grandparent."actors" AS TEXT),'[]'),'{}') END) END,'[]'), COALESCE(NULLIF(NULLIF(CAST(m."studios" AS TEXT),'[]'),'{}'),CASE WHEN m."type"='Episode' THEN COALESCE(CASE WHEN parent."type" IN ('Season','Series') THEN NULLIF(NULLIF(CAST(parent."studios" AS TEXT),'[]'),'{}') END,CASE WHEN grandparent."type"='Series' THEN NULLIF(NULLIF(CAST(grandparent."studios" AS TEXT),'[]'),'{}') END) END,'[]'),
+		       COALESCE(m."resolution", 'Unknown'), `+database.ListText(driver, `m."genres"`)+`,
+		       `+creditsSQL(driver, "directors")+`, `+creditsSQL(driver, "actors")+`, `+creditsSQL(driver, "studios")+`,
  COALESCE(p."audioCodec",''),COALESCE(p."subtitleCodec",''),COALESCE(parent."title",''),COALESCE(parent."type",''),COALESCE(grandparent."title",''),COALESCE(grandparent."type",'')
 		FROM "PlaybackHistory" p
 		LEFT JOIN "Media" m ON m."id" = p."mediaId"
@@ -940,7 +949,9 @@ func GetDetailedDeepInsights(ctx context.Context, db *sql.DB, driver string, fil
 			item.Duration = math.Round(item.Duration*10) / 10
 			list = append(list, item)
 		}
-		sort.Slice(list, func(i, j int) bool { return list[i].Plays > list[j].Plays })
+		sort.Slice(list, func(i, j int) bool {
+			return list[i].Plays > list[j].Plays || list[i].Plays == list[j].Plays && list[i].Title < list[j].Title
+		})
 		if len(list) > limit {
 			list = list[:limit]
 		}
@@ -953,7 +964,9 @@ func GetDetailedDeepInsights(ctx context.Context, db *sql.DB, driver string, fil
 		item.Duration = math.Round(item.Duration*10) / 10
 		topGenres = append(topGenres, item)
 	}
-	sort.Slice(topGenres, func(i, j int) bool { return topGenres[i].Plays > topGenres[j].Plays })
+	sort.Slice(topGenres, func(i, j int) bool {
+		return topGenres[i].Plays > topGenres[j].Plays || topGenres[i].Plays == topGenres[j].Plays && topGenres[i].Name < topGenres[j].Name
+	})
 	if len(topGenres) > 10 {
 		topGenres = topGenres[:10]
 	}
@@ -962,7 +975,9 @@ func GetDetailedDeepInsights(ctx context.Context, db *sql.DB, driver string, fil
 	for _, point := range applicationMap {
 		applications = append(applications, *point)
 	}
-	sort.Slice(applications, func(i, j int) bool { return applications[i].Value > applications[j].Value })
+	sort.Slice(applications, func(i, j int) bool {
+		return applications[i].Value > applications[j].Value || applications[i].Value == applications[j].Value && applications[i].Name < applications[j].Name
+	})
 	if len(applications) > 8 {
 		applications = applications[:8]
 	}
@@ -970,7 +985,9 @@ func GetDetailedDeepInsights(ctx context.Context, db *sql.DB, driver string, fil
 	for cl, cnt := range clientMap {
 		topClients = append(topClients, ClientStatItem{ClientName: cl, Count: cnt})
 	}
-	sort.Slice(topClients, func(i, j int) bool { return topClients[i].Count > topClients[j].Count })
+	sort.Slice(topClients, func(i, j int) bool {
+		return topClients[i].Count > topClients[j].Count || topClients[i].Count == topClients[j].Count && topClients[i].ClientName < topClients[j].ClientName
+	})
 	if len(topClients) > 8 {
 		topClients = topClients[:8]
 	}
@@ -980,7 +997,9 @@ func GetDetailedDeepInsights(ctx context.Context, db *sql.DB, driver string, fil
 		for k, v := range m {
 			list = append(list, DashboardNamedValue{Name: k, Value: float64(v)})
 		}
-		sort.Slice(list, func(i, j int) bool { return list[i].Value > list[j].Value })
+		sort.Slice(list, func(i, j int) bool {
+			return list[i].Value > list[j].Value || list[i].Value == list[j].Value && list[i].Name < list[j].Name
+		})
 		if limit > 0 && len(list) > limit {
 			list = list[:limit]
 		}
@@ -996,7 +1015,7 @@ func GetDetailedDeepInsights(ctx context.Context, db *sql.DB, driver string, fil
 		for k, v := range m {
 			list = append(list, pair{k, v})
 		}
-		sort.Slice(list, func(i, j int) bool { return list[i].v > list[j].v })
+		sort.Slice(list, func(i, j int) bool { return list[i].v > list[j].v || list[i].v == list[j].v && list[i].k < list[j].k })
 		if limit > 0 && len(list) > limit {
 			list = list[:limit]
 		}

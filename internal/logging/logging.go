@@ -2,8 +2,10 @@
 package logging
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -85,6 +87,11 @@ func GetSystemLogs(ctx context.Context, db *sql.DB, driver string, page, pageSiz
 				item.IP = &ip.String
 			}
 			if details.Valid {
+				// PostgreSQL reformats JSON; return the same compact text everywhere.
+				var compact bytes.Buffer
+				if json.Compact(&compact, []byte(details.String)) == nil {
+					details.String = compact.String()
+				}
 				item.Details = &details.String
 			}
 			logs = append(logs, item)

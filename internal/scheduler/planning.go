@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/maelmoreau21/jellytrack/internal/config"
 )
 
 type planning struct {
@@ -61,10 +63,14 @@ func (r *Runner) readPlanning(ctx context.Context) (planning, error) {
 	return p, nil
 }
 
+// Hours are those of the configured time zone (TZ), as shown in the settings.
 // Match main's buildEveryHoursCron calendar expressions, including its 12h
 // fallback for intervals above 24h that are not multiples of 24.
 func planningDue(now time.Time, name string, p planning, fallback time.Duration) bool {
-	now = now.UTC()
+	now = now.In(config.Location())
+	if name == "session check" {
+		return now.Minute()%5 == 0
+	}
 	if name == "daily maintenance" {
 		return now.Hour() == 3 && now.Minute() == 45
 	}
@@ -97,9 +103,15 @@ func planningDue(now time.Time, name string, p planning, fallback time.Duration)
 		return now.Hour() == hour
 	}
 	if hours%24 == 0 {
-		return now.Hour() == hour && (now.Day()-1)%(hours/24) == 0
+		return now.Hour() == hour && calendarDay(now)%(hours/24) == 0
 	}
 	return now.Hour()%12 == 0
+}
+
+// calendarDay numbers days continuously, so "every N days" keeps its rhythm
+// across month ends.
+func calendarDay(now time.Time) int {
+	return int(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400)
 }
 
 func (r *Runner) runLogRetention(ctx context.Context) {

@@ -6,8 +6,7 @@
   const d = $derived(current.data);
   const activeStreamsCount = $derived(current.activeStreamsCount);
   const currentTimeRange = $derived(current.currentTimeRange);
-  const locale = $derived(current.locale);
-  const t = (key: string) => current.t(key);
+  const t = (key: string, params: Record<string, string> = {}) => current.t(key, params);
   const icon = (name: string) => current.icon(name);
   const formatNumber = (value: number) => current.formatNumber(value);
   const historyURL = () => current.historyURL();
@@ -37,7 +36,7 @@
                     </span>
                   {/if}
                 </div>
-                <div class="stat-desc">{(d.previousPlays ?? 0) > 0 ? `vs ${d.previousPlays} période préc.` : 'Période sélectionnée'}</div>
+                <div class="stat-desc">{(d.previousPlays ?? 0) > 0 ? t('ui.vsCountPreviousPeriod', { count: String(d.previousPlays) }) : t('ui.selectedPeriod')}</div>
               </div>
 
               <div class="stat-card-modern">
@@ -62,7 +61,7 @@
                     </span>
                   {/if}
                 </div>
-                <div class="stat-desc">{(d.previousHoursWatched ?? 0) > 0 ? `vs ${d.previousHoursWatched}h période préc.` : 'Total cumulé'}</div>
+                <div class="stat-desc">{(d.previousHoursWatched ?? 0) > 0 ? t('ui.vsCountPreviousPeriod', { count: `${d.previousHoursWatched}h` }) : t('ui.overallTotal')}</div>
               </a>
 
               <div class="stat-card-modern">
@@ -78,7 +77,7 @@
                     </span>
                   {/if}
                 </div>
-                <div class="stat-desc">{currentTimeRange !== 'all' && (d.previousActiveUsers ?? 0) > 0 ? (locale === 'en' ? `vs ${d.previousActiveUsers} previous period` : `vs ${d.previousActiveUsers} période préc.`) : (locale === 'en' ? `Out of ${d.totalUsers ?? d.users ?? 0} registered` : `Sur ${d.totalUsers ?? d.users ?? 0} inscrits`)}</div>
+                <div class="stat-desc">{currentTimeRange !== 'all' && (d.previousActiveUsers ?? 0) > 0 ? t('ui.vsCountPreviousPeriod', { count: String(d.previousActiveUsers) }) : t('ui.outOfCountRegistered', { count: String(d.totalUsers ?? d.users ?? 0) })}</div>
               </div>
             </div>
           

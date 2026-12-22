@@ -80,7 +80,7 @@ func testCatalogueScale(t *testing.T, hierarchy bool) {
 	start = time.Now()
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cleanupCancel()
-	New(db, "sqlite").recoveredCleanup(cleanup, httptest.NewRequest("GET", "/api/admin/cleanup", nil).WithContext(cleanupCtx))
+	New(db, "sqlite").adminCleanup(cleanup, httptest.NewRequest("GET", "/api/admin/cleanup", nil).WithContext(cleanupCtx))
 	t.Logf("cleanup same catalogue: %s", time.Since(start))
 	if cleanup.Code != 200 {
 		t.Fatalf("cleanup %d: %s", cleanup.Code, cleanup.Body.String())

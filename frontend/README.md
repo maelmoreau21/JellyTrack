@@ -13,10 +13,13 @@ reste Go, sans serveur Node.
   dashboard, comptes, sauvegardes, utilisateurs et paramètres Jellyfin/Médias/
   Sécurité en composants Svelte. Ces trois pages de paramètres ont une nouvelle
   présentation responsive ; elles ne suivent plus le rendu impératif historique.
-- `src/lib/runtime/application.js` et `src/lib/pages` : contrôleurs JavaScript
-  historiques repris comme modules compilés et chargés par SvelteKit. Ils gardent
-  les graphiques, filtres, télémétrie, profils, médias, Wrapped, autres paramètres et
-  administration. Toutes les vues ne sont pas réécrites en templates Svelte.
+- `src/lib/runtime/application.js` : session, routage et services partagés
+  (`utils.js`, `overlays.js`, `charts.js` dans le même dossier).
+- `src/lib/pages` : contrôleurs JavaScript d'une page chacun, le tableau de bord
+  étant réparti dans les fichiers `dashboard*.js`. Ces modules historiques, compilés
+  et chargés par SvelteKit, gardent les graphiques, filtres, télémétrie, profils,
+  médias, Wrapped, autres paramètres et administration. Toutes les vues ne sont pas
+  réécrites en templates Svelte.
 - `src/lib/view-renderers.ts` : montage, actualisation et démontage des composants.
 - `src/lib/runtime/modules.ts` : chargement différé des modules de pages.
 

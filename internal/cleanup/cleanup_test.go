@@ -108,3 +108,73 @@ func TestCleanupAndConsolidation(t *testing.T) {
 		t.Fatalf("expected 1 deleted telemetry event, got %d", deletedTel)
 	}
 }
+
+func TestConsolidationKeepsRealViews(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, config.Config{DatabaseDriver: "sqlite", DatabasePath: filepath.Join(t.TempDir(), "views.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, query := range []string{
+		`INSERT INTO "Server" ("id","jellyfinServerId","name","url") VALUES ('s','j','S','http://s')`,
+		`INSERT INTO "User" ("id","serverId","jellyfinUserId","username") VALUES ('u','s','ju','U')`,
+		`INSERT INTO "Media" ("id","serverId","jellyfinMediaId","title","type","durationMs") VALUES ('song','s','1','Song','Audio',180000),('film','s','2','Film','Movie',6000000),('short','s','3','Short','Movie',600000)`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Date(2026, 5, 1, 20, 0, 0, 0, time.UTC)
+	play := func(id, media, source string, minute, seconds int) {
+		t.Helper()
+		at := start.Add(time.Duration(minute) * time.Minute)
+		if _, err := db.Exec(`INSERT INTO "PlaybackHistory" ("id","serverId","userId","mediaId","playMethod","eventSource","startedAt","endedAt","durationWatched") VALUES (?,'s','u',?,'DirectPlay',?,?,?,?)`,
+			id, media, source, at.Format(time.RFC3339Nano), at.Add(time.Duration(seconds)*time.Second).Format(time.RFC3339Nano), seconds); err != nil {
+			t.Fatal(err)
+		}
+	}
+	play("song1", "song", "playback", 0, 60) // skipped songs are separate too
+	play("song2", "song", "playback", 3, 60)
+	play("film1", "film", "playback", 0, 1200) // interrupted film
+	play("film2", "film", "playback", 30, 1200)
+	play("filmDownload", "film", "download", 40, 6000)
+	play("short1", "short", "playback", 0, 600) // watched twice entirely
+	play("short2", "short", "playback", 15, 600)
+	merged, pruned, err := ConsolidatePlaybackHistory(ctx, db, "sqlite", 60)
+	if err != nil || merged != 1 || pruned != 1 {
+		t.Fatalf("merged=%d pruned=%d err=%v, want only the interrupted film", merged, pruned, err)
+	}
+	var left int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM "PlaybackHistory" WHERE "id" IN ('song1','song2','film1','filmDownload','short1','short2')`).Scan(&left); err != nil || left != 6 {
+		t.Fatalf("views left=%d err=%v", left, err)
+	}
+}
+
+func TestPurgeKeepsWhatIsStillUseful(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, config.Config{DatabaseDriver: "sqlite", DatabasePath: filepath.Join(t.TempDir(), "purge.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	at := func(days int) string { return time.Now().UTC().AddDate(0, 0, days).Format(time.RFC3339Nano) }
+	if _, err := db.Exec(`INSERT INTO "SystemHealthState" ("id") VALUES ('global')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, days := range []int{-400, 10} {
+		id := at(days)
+		if _, err := db.Exec(`INSERT INTO "AuthSession" ("id","username","role","expiresAt") VALUES (?,'u','user',?)`, id, at(days)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO "AdminAuditLog" ("id","action","createdAt") VALUES (?,'x',?)`, id, at(days)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO "SystemHealthEvent" ("id","source","kind","message","createdAt") VALUES (?,'monitor','monitor_ping','x',?)`, id, at(days)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if purged, err := PurgeExpired(ctx, db, "sqlite"); err != nil || purged != 3 {
+		t.Fatalf("purged=%d err=%v, want 3", purged, err)
+	}
+}

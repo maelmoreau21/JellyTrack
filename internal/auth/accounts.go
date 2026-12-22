@@ -46,7 +46,7 @@ func (m *Manager) recentAccount(r *http.Request) (Principal, AccountIdentity, er
 	if err != nil {
 		return p, AccountIdentity{}, err
 	}
-	date, err := parseTimeFlex(created)
+	date, err := database.ParseTime(created)
 	if err != nil || time.Since(date) > 10*time.Minute {
 		return p, AccountIdentity{}, sql.ErrNoRows
 	}
@@ -150,8 +150,8 @@ func (m *Manager) linkAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if revoked.Valid {
-		rev, re := parseTimeFlex(revoked.String)
-		date, de := parseTimeFlex(created)
+		rev, re := database.ParseTime(revoked.String)
+		date, de := database.ParseTime(created)
 		if re != nil || de != nil || !date.After(rev) {
 			writeJSON(w, 400, map[string]string{"error": "Code révoqué."})
 			return

@@ -20,7 +20,7 @@ func TestCleanupNavigationKeepsNestedCategoriesAndServerIdentity(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	New(db, "sqlite").navigationCleanup(w, httptest.NewRequest("GET", "/api/admin/cleanup", nil))
+	New(db, "sqlite").adminCleanup(w, httptest.NewRequest("GET", "/api/admin/cleanup", nil))
 	var result struct {
 		Ghosts     []cleanupNavigationMedia `json:"ghostMedia"`
 		Abandoned  []cleanupNavigationMedia `json:"abandonedMedia"`
@@ -68,7 +68,7 @@ func TestCleanupNavigationDuplicatesExcludeMusicAlbums(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	New(db, "sqlite").navigationCleanup(w, httptest.NewRequest("GET", "/api/admin/cleanup", nil))
+	New(db, "sqlite").adminCleanup(w, httptest.NewRequest("GET", "/api/admin/cleanup", nil))
 	var result struct {
 		Duplicates []cleanupNavigationMedia `json:"duplicateMedia"`
 	}

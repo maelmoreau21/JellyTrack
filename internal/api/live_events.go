@@ -51,7 +51,7 @@ func (h *Handler) dashboardLive(w http.ResponseWriter, r *http.Request, protect 
 			loaders["hardware"] = h.hardware
 		}
 		if tick%15 == 0 {
-			loaders["health"] = h.recoveredAdminHealth
+			loaders["health"] = h.adminHealth
 		}
 		for name, loader := range loaders {
 			result := &capturedResponse{header: http.Header{}}

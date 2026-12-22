@@ -6,7 +6,6 @@ export interface LoginContext {
   State: { locale: string };
   Toast: { success(message: string): void };
   Router: { navigate(target: string, replace: boolean, force: boolean): void };
-  StreamsPoller: { stop(): void };
   icon(name: string): string;
 }
 export interface LoginOptions {

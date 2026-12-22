@@ -5,6 +5,8 @@
   const current = $derived(override ?? context);
   const hw = $derived(current.hardware);
   const t = (key: string) => current.t(key);
+  // The memory of the machine (or its container limit) when known, or else JellyTrack's own.
+  const machine = $derived(hw.memory?.totalGb ? hw.memory : undefined);
   export function update(next: DashboardHardwareContext): void { override = next; }
 </script>
 {#if hw.cpu}
@@ -23,8 +25,8 @@
                   <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 19v-3M10 19v-3M14 19v-3M18 19v-3M6 8V5M10 8V5M14 8V5M18 8V5"/><rect width="20" height="8" x="2" y="8" rx="2"/></svg>
                 </div>
                 <div>
-                  <div style="font-size:0.75rem; color:var(--muted-foreground);">Mémoire Go (tas alloué)</div>
-                  <div class="metric-glow-violet" style="font-size:1.35rem; font-weight:800;">{Number(hw.memory?.allocMb || 0).toFixed(1)} MiB</div>
+                  <div style="font-size:0.75rem; color:var(--muted-foreground);">{machine ? t('ui.memory') : t('ui.jellytrackMemory')}</div>
+                  <div class="metric-glow-violet" style="font-size:1.35rem; font-weight:800;">{machine ? `${machine.usagePercent}% (${Number(machine.usedGb).toFixed(1)} / ${Number(machine.totalGb).toFixed(1)} GiB)` : `${Number(hw.memory?.allocMb || 0).toFixed(1)} MiB`}</div>
                 </div>
               </div>
               <div class="hardware-card">

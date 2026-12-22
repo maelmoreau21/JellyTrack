@@ -40,7 +40,6 @@
       if (!user?.isAdmin) { navigate('/login'); return; }
       if (subpage === 'analytics') { navigate('/media/analysis', true); return; }
       if (['overview', 'network'].includes(subpage)) { navigate('/settings/jellyfin', true); return; }
-      if (['go-overview', 'go-network'].includes(subpage)) { await ctx.legacy(subpage.slice(3)); return; }
       if (subpage === 'sso') { navigate('/settings/jellyfin', true); return; }
       if (subpage === 'plugin') subpage = 'jellyfin';
       if (['jellyfin', 'media', 'plugin/security'].includes(subpage)) {
@@ -53,7 +52,6 @@
       const t = (key, values = {}) => i18n.t(key, values) || key.split('.').pop();
       const s = (key, values) => t('settings.' + key, values);
       const sec = key => t('securitySettings.' + key);
-      const extra = (key, fr, en) => i18n.t('settings.'+key) || (document.documentElement.lang==='fr'?fr:en);
       main.innerHTML = `<section class="jt-settings settings-route-${subpage.replaceAll('/','-')}">${window.JellyTrackNavigation.settingsTabs('/settings/' + subpage)}<div class="settings-body" aria-busy="true"><div class="settings-loading" role="status">${esc(t('common.loading'))}</div></div></section>`;
       const root = main.firstElementChild;
       const body = root.querySelector('.settings-body');
@@ -101,7 +99,7 @@
       const connectionText = server => ['Jellyfin connecté.','Jellyfin indisponible.','Clé API non configurée.'].includes(server.connectionMessage)||!server.connectionMessage ? s(['online','connected'].includes(server.connectionState)?'jellyfinConnected':server.hasApiKey===false?'missingApiKey':'jellyfinOffline') : server.connectionMessage;
       const get = url => api.getJSON(url);
       const contains = (actual, expected) => Array.isArray(expected) ? Array.isArray(actual) && JSON.stringify([...actual].sort())===JSON.stringify([...expected].sort()) : expected && typeof expected==='object' ? Object.entries(expected).every(([key,value])=>contains(actual?.[key],value)) : actual===expected;
-      const verify = (actual, expected) => {if(!contains(actual,expected))throw new Error(extra('saveReadbackError',"L'enregistrement n'a pas été confirmé après relecture. Actualisez les réglages.",'The saved values could not be confirmed. Refresh the settings.'));};
+      const verify = (actual, expected) => {if(!contains(actual,expected))throw new Error(i18n.t('ui.savedValuesCouldNotBeConfirmedRefresh'));};
       const write = async (url, payload, method = 'POST') => {
         const response = await api.request(url, { method, body: payload });
         const data = await response.json().catch(() => ({}));
@@ -110,13 +108,13 @@
       };
       const taskRequests = new Set();
       async function taskWrite(url, payload) {
-        if(taskRequests.has(url))throw new Error(extra('taskAlreadyRunning','Cette tâche est déjà en cours.','This task is already running.'));
+        if(taskRequests.has(url))throw new Error(i18n.t('ui.thisTaskIsAlreadyRunning'));
         taskRequests.add(url);
         const controller=new AbortController();let timer;
         try {
           return await Promise.race([
             (async()=>{const response=await api.request(url,{method:'POST',body:payload,signal:controller.signal});const data=await response.json();if(!response.ok||data.success===false)throw new Error(data.error||data.message||`${t('common.networkError')} (HTTP ${response.status})`);return data;})(),
-            new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(extra('taskTimedOut',"Le délai de réponse est dépassé. Vérifiez les journaux avant de relancer la tâche.",'The response timed out. Check the logs before restarting the task.')));},31*60*1000);})
+            new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(i18n.t('ui.theResponseTimedOutCheckTheLogs')));},31*60*1000);})
           ]);
         } finally {clearTimeout(timer);taskRequests.delete(url);}
       }
@@ -207,7 +205,7 @@
         if(name==='delete-server'){
           const server=serversData.servers.find(value=>value.id===button.dataset.id);
           if(!server||server.isPrimary)return;
-          if(!window.confirm(extra('confirmDeleteServer','Supprimer ce serveur ? Les statistiques historiques seront conservées.','Delete this server? Historical statistics will be preserved.')))return;
+          if(!window.confirm(i18n.t('ui.deleteThisServerHistoricalStatisticsWillBe')))return;
           await action(button,async()=>{await write('/api/settings/jellyfin-servers/'+encodeURIComponent(server.id),undefined,'DELETE');serversData=await get('/api/settings/jellyfin-servers');if(serversData.servers.some(value=>value.id===server.id))throw new Error(t('common.saveError'));render();},s('deleted'));return;
         }
         if(name==='add-toggle'){adding=!adding;render();return;}
@@ -233,7 +231,7 @@
           },s(name==='plugin-copy'?'keyCopied':'serverPluginKeyDerived'));return;
         }
         if(name==='refresh'||name==='cancel'){await action(button,async()=>{await load();feedback=null;return false;});return;}
-        if(name==='backup-full'){await action(button,async()=>{const response=await api.request('/api/backup/export/full',{method:'POST'});const objectURL=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=objectURL;link.download='JellyTrack-complete.jtb';link.click();setTimeout(()=>URL.revokeObjectURL(objectURL),1000);},'Export complet chiffré généré');return;}
+        if(name==='backup-full'){await action(button,async()=>{const response=await api.request('/api/backup/export/full',{method:'POST'});const objectURL=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=objectURL;link.download='JellyTrack-complete.jtb';link.click();setTimeout(()=>URL.revokeObjectURL(objectURL),1000);},i18n.t('ui.fullEncryptedExportCreated'));return;}
         if(name==='backup-now'){await action(button,async()=>{const result=await write('/api/backup/auto/trigger',{});if(result.success!==true)throw new Error(s('backupError'));await load();},s('backingUp'));return;}
         if(name==='backup-delete'||name==='backup-restore'){
           if(!window.confirm(s(name==='backup-delete'?'confirmDeleteBackup':'confirmRestoreBackup')))return;
@@ -248,7 +246,7 @@
         output.textContent=response.message||t('common.success');output.setAttribute('role','status');
         if(response.backupURL?.startsWith('/api/admin/library-repair-backup/')){const link=document.createElement('a');link.href=response.backupURL;link.className='btn btn-secondary btn-sm';link.textContent=s('downloadRepairBackup');link.setAttribute('download','');output.append(document.createElement('br'),link);}
         const examples=response.preview?.samples||response.unresolvedSamples;
-        if(examples?.length){const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Médias non identifiés : exemples';details.append(summary);const list=document.createElement('ul');for(const item of examples){const li=document.createElement('li');li.textContent=`${item.title} — ${item.reason} (${item.remoteId})`;list.append(li);}details.append(list);output.append(details);}
+        if(examples?.length){const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent=i18n.t('ui.unidentifiedMediaExamples');details.append(summary);const list=document.createElement('ul');for(const item of examples){const li=document.createElement('li');li.textContent=`${item.title} — ${item.reason} (${item.remoteId})`;list.append(li);}details.append(list);output.append(details);}
 
       }
       function captureMedia(values) {

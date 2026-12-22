@@ -1,10 +1,13 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/maelmoreau21/jellytrack/internal/pqtls"
 )
@@ -29,5 +32,11 @@ func openPostgres(dsn string) (*sql.DB, error) {
 		// falls back to plaintext. Acceptable only on a private Docker network.
 		slog.Warn("PostgreSQL connection may be unencrypted; use sslmode=verify-full for a remote database")
 	}
-	return stdlib.OpenDB(*cfg), nil
+	// SQLite stores UTC text. Reading and casting timestamps in UTC here too
+	// gives identical dates and hours whatever the server or container zone.
+	cfg.RuntimeParams["timezone"] = "UTC"
+	return stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(_ context.Context, conn *pgx.Conn) error {
+		conn.TypeMap().RegisterType(&pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID, Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
+		return nil
+	})), nil
 }

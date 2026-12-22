@@ -46,10 +46,6 @@ __pycache__/
 frontend/node_modules/
 frontend/.svelte-kit/
 frontend/build/
-frontend/static/
-!frontend/static/
-!frontend/static/assets/
-!frontend/static/assets/**
 frontend/src/app.html
 frontend/src/lib/legacy-shell.html
 *.py[cod]

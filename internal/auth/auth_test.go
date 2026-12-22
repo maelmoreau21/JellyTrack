@@ -291,6 +291,25 @@ func TestRevokedSessionRejected(t *testing.T) {
 	}
 }
 
+func TestSessionIsRefusedWhenRevocationCannotBeChecked(t *testing.T) {
+	m, db := testManager(t)
+	rec := httptest.NewRecorder()
+	if _, err := m.createSession(rec, httptest.NewRequest("GET", "/", nil), "user", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/api/auth/me", nil)
+	req.AddCookie(rec.Result().Cookies()[0])
+	if _, ok := m.authenticate(req); !ok {
+		t.Fatal("valid session refused")
+	}
+	if _, err := db.Exec(`ALTER TABLE "GlobalSettings" RENAME TO "Unavailable"`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.authenticate(req); ok {
+		t.Fatal("session accepted without revocation check")
+	}
+}
+
 func TestReverseProxyOrigin(t *testing.T) {
 	t.Setenv("TRUST_PROXY_HEADERS", "true")
 	t.Setenv("TRUSTED_PROXY_CIDRS", "192.0.2.0/24")
@@ -299,7 +318,7 @@ func TestReverseProxyOrigin(t *testing.T) {
 	req.Header.Set("X-Forwarded-Host", "jellytrack.mydomain.com")
 	req.Header.Set("Origin", "https://jellytrack.mydomain.com")
 
-	if !sameOrigin(req) {
+	if !SameOrigin(req) {
 		t.Fatal("expected sameOrigin to return true for matching X-Forwarded-Host origin")
 	}
 }

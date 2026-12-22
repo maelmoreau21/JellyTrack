@@ -2,18 +2,22 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/auth"
 	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/logging"
@@ -22,31 +26,8 @@ import (
 	"github.com/maelmoreau21/jellytrack/internal/users"
 )
 
-func (h *Handler) hardware(w http.ResponseWriter, r *http.Request) {
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
-
-	jsonResponse(w, 200, map[string]any{
-		"cpu": map[string]any{
-			"usagePercent": nil,
-			"cores":        runtime.NumCPU(),
-		},
-		"memory": map[string]any{
-			"allocMb":      float64(mem.Alloc) / (1024 * 1024),
-			"sysMb":        float64(mem.Sys) / (1024 * 1024),
-			"totalAllocMb": float64(mem.TotalAlloc) / (1024 * 1024),
-			"usagePercent": nil,
-			"usedGb":       float64(mem.Alloc) / (1024 * 1024 * 1024),
-			"totalGb":      float64(mem.Sys) / (1024 * 1024 * 1024),
-		},
-		"temperature": map[string]any{
-			"main": nil,
-		},
-		"runtime": map[string]any{"goroutines": runtime.NumGoroutine(), "goos": runtime.GOOS, "arch": runtime.GOARCH},
-	})
-}
-
-func (h *Handler) adminHealth(w http.ResponseWriter, r *http.Request) {
+// healthSummary is the part of the health page that needs no history scan.
+func (h *Handler) healthSummary(r *http.Request) (map[string]any, error) {
 	err := h.db.PingContext(r.Context())
 	dbStatus := "healthy"
 	if err != nil {
@@ -62,10 +43,7 @@ func (h *Handler) adminHealth(w http.ResponseWriter, r *http.Request) {
 	var monRaw, syncRaw, backupRaw sql.NullString
 	_ = h.db.QueryRowContext(r.Context(), `SELECT "monitor", "sync", "backup" FROM "SystemHealthState" WHERE "id"='global'`).Scan(&monRaw, &syncRaw, &backupRaw)
 
-	monitorState := map[string]any{
-		"status":     "ok",
-		"lastPollAt": time.Now().UTC().Format(time.RFC3339),
-	}
+	monitorState := map[string]any{"status": "idle", "lastPollAt": nil}
 	if monRaw.Valid && monRaw.String != "" {
 		_ = json.Unmarshal([]byte(monRaw.String), &monitorState)
 	}
@@ -85,14 +63,14 @@ func (h *Handler) adminHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var exclLibs sql.NullString
-	_ = h.db.QueryRowContext(r.Context(), `SELECT "excludedLibraries" FROM "GlobalSettings" WHERE "id"='global'`).Scan(&exclLibs)
+	_ = h.db.QueryRowContext(r.Context(), `SELECT `+database.ListText(h.driver, `"excludedLibraries"`)+` FROM "GlobalSettings" WHERE "id"='global'`).Scan(&exclLibs)
 
 	connections, err := h.serverConnectionInfo(r)
 	if err != nil {
-		jsonError(w, 500, "Cannot read server health")
-		return
+		return nil, err
 	}
-	jsonResponse(w, 200, map[string]any{
+	// The Valkey fields only remain for clients of the public contract.
+	return map[string]any{
 		"status": map[string]any{
 			"monitor": monitorState,
 			"sync":    syncState,
@@ -110,7 +88,7 @@ func (h *Handler) adminHealth(w http.ResponseWriter, r *http.Request) {
 			"dbStreamsWithoutValkey": 0,
 			"valkeyOrphans":          0,
 		},
-	})
+	}, nil
 }
 
 func (h *Handler) securityOverview(w http.ResponseWriter, r *http.Request) {
@@ -189,14 +167,15 @@ func (h *Handler) adminUserDuplicates(w http.ResponseWriter, r *http.Request) {
 		res, err := h.db.ExecContext(r.Context(), database.Bind(`
 			DELETE FROM "User"
 			WHERE "jellyfinUserId" LIKE 'oidc-%'
-			  AND "id" NOT IN (SELECT DISTINCT "userId" FROM "PlaybackHistory")
-			  AND "id" NOT IN (SELECT DISTINCT "userId" FROM "ActiveStream")
+			  AND NOT EXISTS (SELECT 1 FROM "PlaybackHistory" p WHERE p."userId"="User"."id")
+			  AND NOT EXISTS (SELECT 1 FROM "ActiveStream" a WHERE a."userId"="User"."id")
 		`, h.driver))
-		deleted := int64(0)
-		if err == nil {
-			deleted, _ = res.RowsAffected()
+		if err != nil {
+			jsonError(w, 500, "Impossible de nettoyer les comptes SSO orphelins.")
+			return
 		}
-		_ = security.LogAudit(r.Context(), h.db, h.driver, "admin.users.cleanup_orphan_sso", nil, nil, nil, nil, map[string]any{"deletedCount": deleted})
+		deleted, _ := res.RowsAffected()
+		h.audit(r, "admin.users.cleanup_orphan_sso", "", map[string]any{"deletedCount": deleted})
 		jsonResponse(w, 200, map[string]any{"success": true, "deletedCount": deleted})
 		return
 	}
@@ -219,8 +198,8 @@ func (h *Handler) adminUserMerge(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, "sourceUserId et targetUserId requis.")
 		return
 	}
-	actor := "Admin"
-	res, err := users.MergeUsers(r.Context(), h.db, h.driver, body.SourceUserID, body.TargetUserID, &actor, nil)
+	principal, _ := auth.PrincipalFromContext(r.Context())
+	res, err := users.MergeUsers(r.Context(), h.db, h.driver, body.SourceUserID, body.TargetUserID, &principal.JellyfinUserID, &principal.Username)
 	if err != nil {
 		jsonError(w, 500, err.Error())
 		return
@@ -229,6 +208,7 @@ func (h *Handler) adminUserMerge(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) adminUserSyncDeleted(w http.ResponseWriter, r *http.Request) {
+	allowLongRequest(w)
 	rows, err := h.db.QueryContext(r.Context(), `SELECT "id", "url", "jellyfinApiKey" FROM "Server" WHERE "isActive" = TRUE`)
 	if err != nil {
 		jsonError(w, 500, "Impossible de lire les serveurs.")
@@ -256,7 +236,8 @@ func (h *Handler) adminUserSyncDeleted(w http.ResponseWriter, r *http.Request) {
 	}
 
 	totalPruned := 0
-	var prunedUsernames []string
+	// Servers left untouched because their account list could not be trusted.
+	prunedUsernames, skipped := []string{}, []string{}
 
 	client := security.ServerHTTPClient(10 * time.Second)
 
@@ -282,6 +263,7 @@ func (h *Handler) adminUserSyncDeleted(w http.ResponseWriter, r *http.Request) {
 			if resp != nil {
 				_ = resp.Body.Close()
 			}
+			skipped = append(skipped, srvID)
 			continue
 		}
 
@@ -292,14 +274,21 @@ func (h *Handler) adminUserSyncDeleted(w http.ResponseWriter, r *http.Request) {
 		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&jUsers)
 		_ = resp.Body.Close()
 		if decodeErr != nil {
+			skipped = append(skipped, srvID)
 			continue
 		}
 
 		validIDs := map[string]struct{}{}
 		for _, ju := range jUsers {
-			normalized := strings.ReplaceAll(strings.ToLower(ju.ID), "-", "")
-			validIDs[normalized] = struct{}{}
-			validIDs[strings.ToLower(ju.ID)] = struct{}{}
+			if id := strings.ReplaceAll(strings.ToLower(ju.ID), "-", ""); id != "" {
+				validIDs[id] = struct{}{}
+			}
+		}
+		// Jellyfin always has at least one account. An empty answer is a fault of
+		// the server or of a proxy, never a reason to erase every history.
+		if len(validIDs) == 0 {
+			skipped = append(skipped, srvID)
+			continue
 		}
 
 		uRows, err := h.db.QueryContext(r.Context(), database.Bind(`SELECT "id", "jellyfinUserId", "username" FROM "User" WHERE "serverId"=? AND NOT "jellyfinUserId" LIKE 'oidc-%'`, h.driver), srvID)
@@ -307,40 +296,60 @@ func (h *Handler) adminUserSyncDeleted(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		var toDeleteIDs []string
+		var toDeleteIDs, names []string
 		for uRows.Next() {
 			var uid, juid, uname string
 			if uRows.Scan(&uid, &juid, &uname) == nil {
 				norm := strings.ReplaceAll(strings.ToLower(juid), "-", "")
 				if _, ok := validIDs[norm]; !ok {
 					toDeleteIDs = append(toDeleteIDs, uid)
-					prunedUsernames = append(prunedUsernames, uname)
+					names = append(names, uname)
 				}
 			}
 		}
 		uRows.Close()
 
-		for _, delID := range toDeleteIDs {
-			_, _ = h.db.ExecContext(r.Context(), database.Bind(`DELETE FROM "ActiveStream" WHERE "userId"=?`, h.driver), delID)
-			_, _ = h.db.ExecContext(r.Context(), database.Bind(`DELETE FROM "PlaybackHistory" WHERE "userId"=?`, h.driver), delID)
-			_, _ = h.db.ExecContext(r.Context(), database.Bind(`DELETE FROM "User" WHERE "id"=?`, h.driver), delID)
-			totalPruned++
+		if err := h.deleteUsers(r.Context(), toDeleteIDs); err != nil {
+			slog.Error("prune deleted Jellyfin users", "server", srvID, "error", err)
+			skipped = append(skipped, srvID)
+			continue
 		}
+		totalPruned += len(toDeleteIDs)
+		prunedUsernames = append(prunedUsernames, names...)
 	}
 
-	_ = security.LogAudit(r.Context(), h.db, h.driver, "USER_PRUNE_SYNC", nil, nil, nil, nil, map[string]any{
-		"totalPruned": totalPruned,
-		"prunedUsers": prunedUsernames,
+	h.audit(r, "USER_PRUNE_SYNC", "", map[string]any{
+		"totalPruned":    totalPruned,
+		"prunedUsers":    prunedUsernames,
+		"skippedServers": skipped,
 	})
 
 	jsonResponse(w, 200, map[string]any{
 		"success": true,
 		"message": fmt.Sprintf("Pruning complete. Removed %d user(s) not found in Jellyfin.", totalPruned),
 		"result": map[string]any{
-			"totalPruned": totalPruned,
-			"prunedUsers": prunedUsernames,
+			"totalPruned":    totalPruned,
+			"prunedUsers":    prunedUsernames,
+			"skippedServers": skipped,
 		},
 	})
+}
+
+// deleteUsers removes the accounts and their histories together or not at all.
+func (h *Handler) deleteUsers(ctx context.Context, ids []string) error {
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		for _, query := range []string{`DELETE FROM "ActiveStream" WHERE "userId"=?`, `DELETE FROM "PlaybackHistory" WHERE "userId"=?`, `DELETE FROM "User" WHERE "id"=?`} {
+			if _, err := tx.ExecContext(ctx, database.Bind(query, h.driver), id); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func (h *Handler) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
@@ -349,11 +358,18 @@ func (h *Handler) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, "id utilisateur requis.")
 		return
 	}
-	if err := users.DeleteUser(r.Context(), h.db, h.driver, id); err != nil {
+	switch err := users.DeleteUser(r.Context(), h.db, h.driver, id); {
+	case errors.Is(err, users.ErrUserNotFound):
+		jsonError(w, 404, "Utilisateur introuvable.")
+		return
+	case errors.Is(err, users.ErrAmbiguousUser):
+		jsonError(w, 409, "Ce compte existe sur plusieurs serveurs. Sélectionnez-le depuis la liste des utilisateurs.")
+		return
+	case err != nil:
 		jsonError(w, 500, "Impossible de supprimer l'utilisateur.")
 		return
 	}
-	_ = security.LogAudit(r.Context(), h.db, h.driver, "USER_DELETE", nil, nil, &id, nil, nil)
+	h.audit(r, "USER_DELETE", id, nil)
 	jsonResponse(w, 200, map[string]any{"success": true})
 }
 
@@ -375,9 +391,9 @@ func (h *Handler) predictions(w http.ResponseWriter, r *http.Request) {
 		       COUNT(CASE WHEN p."startedAt" >= ? AND p."startedAt" < ? THEN 1 END) AS "prevPlays"
 		FROM "PlaybackHistory" p
 		JOIN "Media" m ON m."id" = p."mediaId"
-		WHERE p."startedAt" >= ? AND p."durationWatched" >= 60
+		WHERE p."startedAt" >= ? AND p."durationWatched" >= 60 AND `+excludedLibrariesClause(h.driver, "m")+`
 		GROUP BY m."id", m."title", m."jellyfinMediaId", m."type"
-		ORDER BY "currentPlays" DESC
+		ORDER BY "currentPlays" DESC, m."title", m."id"
 		LIMIT 10
 	`, h.driver), week1, week2, week1, week2)
 
@@ -416,7 +432,7 @@ func (h *Handler) predictions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) metadataAudit(w http.ResponseWriter, r *http.Request) {
-	audit, err := stats.GetMetadataAudit(r.Context(), h.db)
+	audit, err := stats.GetMetadataAudit(r.Context(), h.db, h.driver)
 	if err != nil {
 		jsonError(w, 500, "Erreur lors de l'audit de métadonnées.")
 		return
@@ -560,10 +576,10 @@ func (h *Handler) updateSessionPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Action == "revoke_all" || (body.RevokeAllSessions != nil && *body.RevokeAllSessions) {
-		_ = security.LogAudit(r.Context(), h.db, h.driver, "Auth sessions revoked", nil, nil, nil, nil, map[string]any{"revokedAt": nowStr})
+		h.audit(r, "Auth sessions revoked", "", map[string]any{"revokedAt": nowStr})
 	}
 	if remVal != nil {
-		_ = security.LogAudit(r.Context(), h.db, h.driver, "Auth session policy updated", nil, nil, nil, nil, map[string]any{"rememberSessionsExpireAfterDays": *remVal})
+		h.audit(r, "Auth session policy updated", "", map[string]any{"rememberSessionsExpireAfterDays": *remVal})
 	}
 
 	var rem bool
@@ -593,7 +609,7 @@ func (h *Handler) revokePluginApiKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = security.LogAudit(r.Context(), h.db, h.driver, "plugin.key.revoked", nil, nil, nil, nil, nil)
+	h.audit(r, "plugin.key.revoked", "", nil)
 	jsonResponse(w, 200, map[string]any{"success": true})
 }
 
@@ -601,7 +617,7 @@ func (h *Handler) discordPost(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Content string `json:"content"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&body)
 
 	var webhookURL sql.NullString
 	_ = h.db.QueryRowContext(r.Context(), database.Bind(`SELECT "discordWebhookUrl" FROM "GlobalSettings" WHERE "id"='global'`, h.driver)).Scan(&webhookURL)
@@ -617,7 +633,7 @@ func (h *Handler) discordPost(w http.ResponseWriter, r *http.Request) {
 
 	var payload any
 	if strings.TrimSpace(body.Content) != "" {
-		payload = map[string]any{"content": body.Content}
+		payload = map[string]any{"content": body.Content, "allowed_mentions": map[string]any{"parse": []string{}}}
 	} else {
 		var err error
 		payload, err = h.monthlyDiscordPayload(r.Context(), time.Now().UTC())
@@ -695,7 +711,7 @@ func (h *Handler) clearSystemLogs(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, 500, "Impossible de supprimer le fichier de journal.")
 			return
 		}
-		_ = security.LogAudit(r.Context(), h.db, h.driver, "Delete Log File", nil, nil, &fileParam, nil, nil)
+		h.audit(r, "Delete Log File", fileParam, nil)
 		jsonResponse(w, 200, map[string]any{"success": true, "message": fmt.Sprintf("Fichier %s supprimé.", fileParam)})
 		return
 	}
@@ -723,6 +739,8 @@ func (h *Handler) clearSystemLogs(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 500, "Impossible de réinitialiser le journal d'audit.")
 		return
 	}
+	// Written after the purge: an emptied log must still name who emptied it.
+	h.audit(r, "logs.cleared", "", nil)
 
 	jsonResponse(w, 200, map[string]any{"success": true, "message": "Journaux système effacés avec succès."})
 }
@@ -769,7 +787,7 @@ func (h *Handler) posterRotatorRotate(w http.ResponseWriter, r *http.Request) {
 		ServerID string `json:"serverId"`
 	}
 	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
 	}
 	serverID := strings.TrimSpace(first(body.ServerID, r.URL.Query().Get("serverId")))
 	compact := strings.ToLower(strings.ReplaceAll(id, "-", ""))
@@ -840,92 +858,19 @@ func (h *Handler) posterRotatorRotate(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, 502, map[string]any{"success": false, "code": "poster_rotator_error", "status": resp.StatusCode, "message": message})
 }
 
-func (h *Handler) adminPluginHealth(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodPost {
-		var body struct {
-			Action string `json:"action"`
-			ApiKey string `json:"apiKey"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-
-		if body.Action == "test_connection" {
-			jsonResponse(w, 200, map[string]any{
-				"ok":        true,
-				"status":    200,
-				"latencyMs": 1,
-				"endpoint":  "/api/plugin/events",
-			})
-			return
-		}
-
-		if body.Action == "force_heartbeat" {
-			jsonResponse(w, 200, map[string]any{
-				"ok":        true,
-				"status":    200,
-				"latencyMs": 1,
-				"endpoint":  "/api/plugin/events",
-			})
-			return
-		}
-
-		jsonError(w, 400, "Action non supportée.")
-		return
+// pluginSummary holds the identity of the plugin and the age of its last signal in seconds, nil when unknown.
+func (h *Handler) pluginSummary(r *http.Request) (plugin map[string]any, gapSec any) {
+	var lastSeen, version, server, apiKey sql.NullString
+	_ = h.db.QueryRowContext(r.Context(), `SELECT "pluginLastSeen", "pluginVersion", "pluginServerName", "pluginApiKey" FROM "GlobalSettings" WHERE "id"='global'`).Scan(&lastSeen, &version, &server, &apiKey)
+	if seen, err := database.ParseTime(lastSeen.String); err == nil {
+		gapSec = math.Round(time.Since(seen).Seconds())
 	}
-
-	var lastSeen, pluginVer, srvName, apiKey sql.NullString
-	_ = h.db.QueryRowContext(r.Context(), database.Bind(`SELECT "pluginLastSeen", "pluginVersion", "pluginServerName", "pluginApiKey" FROM "GlobalSettings" WHERE "id"='global'`, h.driver)).Scan(&lastSeen, &pluginVer, &srvName, &apiKey)
-
-	healthy := false
-	gapSec := int64(999999)
-	if lastSeen.Valid {
-		if t, err := time.Parse(time.RFC3339Nano, lastSeen.String); err == nil {
-			dur := time.Since(t)
-			gapSec = int64(dur.Seconds())
-			healthy = dur < 10*time.Minute
-		}
-	}
-
-	var activeStreams, transcodeStreams, staleStreams int64
-	_ = h.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM "ActiveStream"`).Scan(&activeStreams)
-	_ = h.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM "ActiveStream" WHERE "playMethod"='Transcode'`).Scan(&transcodeStreams)
-	staleThreshold := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339Nano)
-	_ = h.db.QueryRowContext(r.Context(), database.Bind(`SELECT COUNT(*) FROM "ActiveStream" WHERE "lastPingAt" < ?`, h.driver), staleThreshold).Scan(&staleStreams)
-
-	dayAgo := time.Now().UTC().AddDate(0, 0, -1).Format(time.RFC3339Nano)
-	var starts24h, stops24h int64
-	_ = h.db.QueryRowContext(r.Context(), database.Bind(`SELECT COUNT(*) FROM "PlaybackHistory" WHERE "startedAt" >= ?`, h.driver), dayAgo).Scan(&starts24h)
-	_ = h.db.QueryRowContext(r.Context(), database.Bind(`SELECT COUNT(*) FROM "PlaybackHistory" WHERE "endedAt" >= ?`, h.driver), dayAgo).Scan(&stops24h)
-
-	jsonResponse(w, 200, map[string]any{
-		"healthy":  healthy,
-		"lastSeen": nullable(lastSeen),
-		"version":  nullable(pluginVer),
-		"plugin": map[string]any{
-			"connected":  healthy,
-			"lastSeen":   nullable(lastSeen),
-			"version":    nullable(pluginVer),
-			"serverName": nullable(srvName),
-			"hasApiKey":  apiKey.Valid && apiKey.String != "",
-			"endpoint":   "/api/plugin/events",
-		},
-		"heartbeat": map[string]any{
-			"count24h": starts24h + stops24h,
-			"gapSec":   gapSec,
-		},
-		"thresholdDefaults": map[string]any{
-			"gapWarningSec":    600,
-			"gapCriticalSec":   900,
-			"jitterWarningSec": 180,
-		},
-		"ingestion": map[string]any{
-			"successEstimate24h": starts24h + stops24h,
-			"failureCount24h":    0,
-			"successRate24h":     100.0,
-		},
-		"streams": map[string]any{
-			"active":     activeStreams,
-			"transcodes": transcodeStreams,
-			"stale":      staleStreams,
-		},
-	})
+	return map[string]any{
+		"connected":  false,
+		"lastSeen":   nullable(lastSeen),
+		"version":    nullable(version),
+		"serverName": nullable(server),
+		"hasApiKey":  apiKey.String != "",
+		"endpoint":   "/api/plugin/events",
+	}, gapSec
 }

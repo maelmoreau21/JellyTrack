@@ -7,11 +7,11 @@ import (
 	"iter"
 	"math"
 	"net/http"
-	"os"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
 )
 
@@ -34,23 +34,12 @@ func (h *Handler) profileLibraryScope(r *http.Request, userID, serverID string) 
 	return scope + " AND (" + access + ")", append(args, accessArgs...)
 }
 
-func profileLocation() *time.Location {
-	if loc, err := time.LoadLocation(os.Getenv("TZ")); err == nil {
-		return loc
-	}
-	return time.UTC
-}
-
 // These sections are scoped to the account/server already authorized by userDetail.
 // Keep the all-session chart population distinct from meaningful-session cards.
 func (h *Handler) userProfileData(r *http.Request, userID, serverID string) (map[string]any, error) {
 	r = h.withHistoryLibraryAccess(r)
 	scope, args := h.profileLibraryScope(r, userID, serverID)
-	order := ""
-	if h.driver != "postgres" {
-		order = ` ORDER BY p.rowid ASC`
-	}
-	rows, err := h.db.QueryContext(r.Context(), database.Bind(`SELECT p."id",p."mediaId",p."durationWatched",p."startedAt",p."endedAt",p."eventSource",p."playMethod",p."clientName",p."deviceName",p."bitrate",COALESCE(m."jellyfinMediaId",''),COALESCE(m."title",''),COALESCE(m."type",''),COALESCE(m."durationMs",0),m."genres",p."userId",p."serverId" FROM "PlaybackHistory" p LEFT JOIN "Media" m ON m."id"=p."mediaId" AND m."serverId"=p."serverId" WHERE `+scope+order, h.driver), args...)
+	rows, err := h.db.QueryContext(r.Context(), database.Bind(`SELECT p."id",p."mediaId",p."durationWatched",p."startedAt",p."endedAt",p."eventSource",p."playMethod",p."clientName",p."deviceName",p."bitrate",COALESCE(m."jellyfinMediaId",''),COALESCE(m."title",''),COALESCE(m."type",''),COALESCE(m."durationMs",0),`+database.ListText(h.driver, `m."genres"`)+`,p."userId",p."serverId" FROM "PlaybackHistory" p LEFT JOIN "Media" m ON m."id"=p."mediaId" AND m."serverId"=p."serverId" WHERE `+scope+` ORDER BY p."startedAt",p."id"`, h.driver), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +61,7 @@ func (h *Handler) userProfileData(r *http.Request, userID, serverID string) (map
 		}
 		scanErr = rows.Err()
 	}
-	stats, activity, charts := aggregateProfileStream(sessions, time.Now(), profileLocation())
+	stats, activity, charts := aggregateProfileStream(sessions, time.Now(), config.Location())
 	rows.Close()
 	if scanErr != nil {
 		return nil, scanErr
@@ -85,7 +74,7 @@ func (h *Handler) userProfileData(r *http.Request, userID, serverID string) (map
 		// The SQL already contains one exact account/server. No second copy or
 		// aggregate pass over its entire history is needed for a server filter.
 		if !includesAccount {
-			_, _, charts = aggregateProfileSessions(nil, time.Now(), profileLocation())
+			_, _, charts = aggregateProfileSessions(nil, time.Now(), config.Location())
 		}
 	}
 	hist, err := h.profileHistory(r, userID, serverID)
@@ -468,7 +457,7 @@ func (h *Handler) profileHistory(r *http.Request, userID, serverID string) (map[
 	}
 	for _, bound := range []struct{ key, op string }{{"dateFrom", ">="}, {"dateTo", "<"}} {
 		if v := q.Get(bound.key); v != "" {
-			date, err := time.ParseInLocation("2006-01-02", v, profileLocation())
+			date, err := time.ParseInLocation("2006-01-02", v, config.Location())
 			if err != nil {
 				return nil, fmt.Errorf("invalid profile date")
 			}

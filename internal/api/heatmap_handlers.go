@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maelmoreau21/jellytrack/internal/config"
 	"github.com/maelmoreau21/jellytrack/internal/database"
 	"github.com/maelmoreau21/jellytrack/internal/history"
 	"github.com/maelmoreau21/jellytrack/internal/stats"
@@ -51,6 +52,7 @@ func (h *Handler) heatmapDetail(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	sessions := []map[string]any{}
 	counts := [7][24]int64{}
+	location := config.Location()
 	for rows.Next() {
 		var started string
 		var duration int64
@@ -59,17 +61,14 @@ func (h *Handler) heatmapDetail(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, 500, "Historique illisible.")
 			return
 		}
-		parsed, e := time.Parse(time.RFC3339Nano, started)
-		if e != nil {
-			parsed, e = time.Parse("2006-01-02 15:04:05", started)
-		}
+		parsed, e := database.ParseTime(started)
 		if e != nil {
 			continue
 		}
-		parsed = parsed.UTC()
+		parsed = parsed.In(location)
 		counts[int(parsed.Weekday())][parsed.Hour()]++
 		if date != "" || (day == int(parsed.Weekday()) && hour == parsed.Hour()) {
-			sessions = append(sessions, map[string]any{"username": user.String, "mediaTitle": title.String, "mediaType": kind.String, "durationMin": duration / 60, "playMethod": method.String, "clientName": client.String, "startedAt": parsed.Format(time.RFC3339)})
+			sessions = append(sessions, map[string]any{"username": user.String, "mediaTitle": title.String, "mediaType": kind.String, "durationMin": duration / 60, "playMethod": method.String, "clientName": client.String, "startedAt": parsed.UTC().Format(time.RFC3339)})
 			if len(sessions) >= 100 {
 				break
 			}

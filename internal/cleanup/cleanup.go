@@ -66,10 +66,7 @@ func CleanupOrphanedSessions(ctx context.Context, db *sql.DB, driver string, hea
 			continue
 		}
 
-		started, _ := time.Parse(time.RFC3339Nano, item.startedAt)
-		if started.IsZero() {
-			started, _ = time.Parse(time.RFC3339, item.startedAt)
-		}
+		started, _ := database.ParseTime(item.startedAt)
 		age := now.Sub(started)
 
 		if !activeExists || age > maxAge {
@@ -109,7 +106,21 @@ type playItem struct {
 	parsedEnd     time.Time
 }
 
-// ConsolidatePlaybackHistory merges fragmented playback sessions (same user & media within merge window).
+// watchedAgain reports whether the sessions already merged cover the media: what
+// follows is then a new view, not the rest of an interrupted one.
+func watchedAgain(cluster []playItem) bool {
+	var watched int64
+	for _, item := range cluster {
+		watched += item.duration
+	}
+	runtime := cluster[0].mediaDuration
+	return runtime > 0 && watched*1000*10 >= runtime*9
+}
+
+// ConsolidatePlaybackHistory merges the fragments of one interrupted view (same
+// user and media within the merge window). Downloads always count as complete
+// views, and a song played several times in a row was heard several times: neither
+// is ever merged.
 func ConsolidatePlaybackHistory(ctx context.Context, db *sql.DB, driver string, mergeWindowMinutes int) (int, int, error) {
 	if mergeWindowMinutes <= 0 {
 		mergeWindowMinutes = 60
@@ -117,7 +128,7 @@ func ConsolidatePlaybackHistory(ctx context.Context, db *sql.DB, driver string, 
 	mergeWindow := time.Duration(mergeWindowMinutes) * time.Minute
 
 	// Query candidate groups with > 1 entry
-	rows, err := db.QueryContext(ctx, `SELECT "serverId", "userId", "mediaId" FROM "PlaybackHistory" WHERE "userId" IS NOT NULL GROUP BY "serverId", "userId", "mediaId" HAVING COUNT("id") > 1`)
+	rows, err := db.QueryContext(ctx, `SELECT p."serverId", p."userId", p."mediaId" FROM "PlaybackHistory" p JOIN "Media" m ON m."id" = p."mediaId" WHERE p."userId" IS NOT NULL AND p."eventSource" <> 'download' AND m."type" NOT IN ('Audio', 'Track', 'MusicAlbum') GROUP BY p."serverId", p."userId", p."mediaId" HAVING COUNT(p."id") > 1`)
 	if err != nil {
 		return 0, 0, fmt.Errorf("find candidate history groups: %w", err)
 	}
@@ -141,7 +152,7 @@ func ConsolidatePlaybackHistory(ctx context.Context, db *sql.DB, driver string, 
 	sessionsPruned := 0
 
 	for _, g := range candidates {
-		sRows, err := db.QueryContext(ctx, database.Bind(`SELECT p."id", p."startedAt", p."endedAt", p."durationWatched", p."pauseCount", p."seekCount", p."rewatchCount", p."speedChangeCount", p."audioChanges", p."subtitleChanges", COALESCE(m."durationMs", 0) FROM "PlaybackHistory" p JOIN "Media" m ON m."id" = p."mediaId" WHERE p."serverId" = ? AND p."userId" = ? AND p."mediaId" = ? ORDER BY p."startedAt" ASC`, driver), g.serverId, g.userId, g.mediaId)
+		sRows, err := db.QueryContext(ctx, database.Bind(`SELECT p."id", p."startedAt", p."endedAt", p."durationWatched", p."pauseCount", p."seekCount", p."rewatchCount", p."speedChangeCount", p."audioChanges", p."subtitleChanges", COALESCE(m."durationMs", 0) FROM "PlaybackHistory" p JOIN "Media" m ON m."id" = p."mediaId" WHERE p."serverId" = ? AND p."userId" = ? AND p."mediaId" = ? AND p."eventSource" <> 'download' ORDER BY p."startedAt" ASC`, driver), g.serverId, g.userId, g.mediaId)
 		if err != nil {
 			continue
 		}
@@ -150,15 +161,11 @@ func ConsolidatePlaybackHistory(ctx context.Context, db *sql.DB, driver string, 
 		for sRows.Next() {
 			var it playItem
 			if err := sRows.Scan(&it.id, &it.startedAt, &it.endedAt, &it.duration, &it.pauses, &it.seeks, &it.rewatches, &it.speedChanges, &it.audioChanges, &it.subChanges, &it.mediaDuration); err == nil {
-				it.parsedStart, _ = time.Parse(time.RFC3339Nano, it.startedAt)
-				if it.parsedStart.IsZero() {
-					it.parsedStart, _ = time.Parse(time.RFC3339, it.startedAt)
+				if it.parsedStart, err = database.ParseTime(it.startedAt); err != nil {
+					continue
 				}
 				if it.endedAt.Valid {
-					it.parsedEnd, _ = time.Parse(time.RFC3339Nano, it.endedAt.String)
-					if it.parsedEnd.IsZero() {
-						it.parsedEnd, _ = time.Parse(time.RFC3339, it.endedAt.String)
-					}
+					it.parsedEnd, _ = database.ParseTime(it.endedAt.String)
 				}
 				sessions = append(sessions, it)
 			}
@@ -187,7 +194,7 @@ func ConsolidatePlaybackHistory(ctx context.Context, db *sql.DB, driver string, 
 			if diff < 0 {
 				diff = -diff
 			}
-			if diff <= mergeWindow {
+			if diff <= mergeWindow && !watchedAgain(currentCluster) {
 				currentCluster = append(currentCluster, s)
 			} else {
 				if len(currentCluster) > 1 {
@@ -286,4 +293,33 @@ func TelemetryRetention(ctx context.Context, db *sql.DB, driver string, retentio
 		return 0, fmt.Errorf("telemetry retention cleanup: %w", err)
 	}
 	return res.RowsAffected()
+}
+
+const (
+	auditRetentionDays  = 365
+	healthRetentionDays = 90
+)
+
+// PurgeExpired removes sessions and link codes past their expiry, and audit and
+// health records past their retention, which otherwise grow without limit.
+func PurgeExpired(ctx context.Context, db *sql.DB, driver string) (int64, error) {
+	now := time.Now().UTC()
+	var total int64
+	for _, purge := range []struct {
+		query  string
+		before time.Time
+	}{
+		{`DELETE FROM "AccountLinkProof" WHERE "expiresAt" < ?`, now},
+		{`DELETE FROM "AuthSession" WHERE "expiresAt" < ?`, now},
+		{`DELETE FROM "AdminAuditLog" WHERE "createdAt" < ?`, now.AddDate(0, 0, -auditRetentionDays)},
+		{`DELETE FROM "SystemHealthEvent" WHERE "createdAt" < ?`, now.AddDate(0, 0, -healthRetentionDays)},
+	} {
+		result, err := db.ExecContext(ctx, database.Bind(purge.query, driver), purge.before.Format(time.RFC3339Nano))
+		if err != nil {
+			return total, err
+		}
+		count, _ := result.RowsAffected()
+		total += count
+	}
+	return total, nil
 }

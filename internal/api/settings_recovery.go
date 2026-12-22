@@ -92,8 +92,7 @@ func (h *Handler) saveRecoveredSettings(w http.ResponseWriter, r *http.Request) 
 				seen[lib] = true
 			}
 		}
-		b, _ := json.Marshal(clean)
-		values["excludedLibraries"] = string(b)
+		values["excludedLibraries"] = database.ListValue(h.driver, clean)
 	}
 	for _, key := range []string{"resolutionThresholds", "schedulerIntervals", "pluginTelemetrySettings"} {
 		if raw, ok := input[key]; ok {
@@ -211,6 +210,13 @@ func (h *Handler) saveRecoveredSettings(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, 500, "Impossible d'enregistrer les réglages.")
 		return
 	}
+	changed := make([]string, 0, len(input))
+	for key := range input {
+		changed = append(changed, key)
+	}
+	sort.Strings(changed)
+	// Names only: values can contain the Discord webhook.
+	h.audit(r, "settings.updated", "", map[string]any{"fields": changed})
 	jsonResponse(w, 200, map[string]bool{"ok": true})
 }
 

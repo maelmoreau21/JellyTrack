@@ -42,12 +42,12 @@ export function createI18n(state: LocaleState, renderNavigation: () => unknown, 
       if (value === undefined) value = resolve(state.fallbackTranslations, path);
       if (value === undefined) return defaultValue || '';
       if (typeof value === 'string') {
-        for (const [key, replacement] of Object.entries(params)) value = value.replaceAll(`{${key}}`, String(replacement));
+        for (const [key, replacement] of Object.entries(params)) value = value.replaceAll(`{${key}}`, () => String(replacement));
       }
       return value;
     },
     applyTranslationsToDOM() {
-      for (const [attribute, target] of [['data-i18n', null], ['data-i18n-placeholder', 'placeholder']] as const) {
+      for (const [attribute, target] of [['data-i18n', null], ['data-i18n-placeholder', 'placeholder'], ['data-i18n-aria-label', 'aria-label']] as const) {
         document.querySelectorAll(`[${attribute}]`).forEach((element) => {
           const value = this.t(element.getAttribute(attribute) || '');
           if (typeof value === 'string' && value.trim()) {
