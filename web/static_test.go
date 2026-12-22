@@ -238,3 +238,14 @@ func TestStaticAssetsAreServed(t *testing.T) {
 		}
 	}
 }
+
+func TestPageAddressRefusesPluginEvents(t *testing.T) {
+	handler := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), nil, "sqlite")
+	for _, path := range []string{"/", "/dashboard", "/settings/plugin"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"event":"Heartbeat"}`)))
+		if rec.Code != http.StatusMethodNotAllowed || !strings.Contains(rec.Body.String(), "/api/plugin/events") {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+}

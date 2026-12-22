@@ -76,6 +76,15 @@ func NewHandler(logger *slog.Logger, db *sql.DB, driver string, enablePprof ...b
 				return
 			}
 		}
+		// Pages are only read. A plugin set up with a page address must get an
+		// error, not a 200 page that looks like an accepted event.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = w.Write([]byte(`{"error":"This address is a JellyTrack page and records nothing. Plugin events go to /api/plugin/events: use only the base address in the plugin."}`))
+			return
+		}
 		r.URL.Path = "/"
 		fileServer.ServeHTTP(w, r)
 	})

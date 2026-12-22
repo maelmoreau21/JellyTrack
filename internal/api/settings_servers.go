@@ -61,10 +61,7 @@ func (h *Handler) recoveredServers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ready := key.Valid && key.String != ""
-	connected := false
-	if seen, e := time.Parse(time.RFC3339Nano, lastSeen.String); e == nil {
-		connected = time.Since(seen) < 2*time.Minute
-	}
+	connected := security.PluginOnline(lastSeen.String, security.PluginTimeout(r.Context(), h.db, h.driver))
 	primaryURL := strings.TrimRight(strings.TrimSpace(os.Getenv("JELLYFIN_URL")), "/")
 	servers := make([]map[string]any, len(configs))
 	var wg sync.WaitGroup
@@ -184,12 +181,9 @@ func (h *Handler) recoveredPluginKeyInfo(w http.ResponseWriter, r *http.Request)
 		jsonError(w, 500, "Impossible de lire le plugin.")
 		return
 	}
-	connected := false
+	connected := security.PluginOnline(seen.String, security.PluginTimeout(r.Context(), h.db, h.driver))
 	oldActive := false
 	var days any
-	if t, e := time.Parse(time.RFC3339Nano, seen.String); e == nil {
-		connected = time.Since(t) < 2*time.Minute
-	}
 	if t, e := time.Parse(time.RFC3339Nano, grace.String); e == nil {
 		oldActive = previous.Valid && previous.String != "" && t.After(time.Now())
 	}

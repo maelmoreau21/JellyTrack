@@ -326,7 +326,7 @@ func (h *Handler) heartbeat(ctx context.Context, p map[string]any, serverID stri
 	if err := h.markMonitorPoll(ctx, len(users)); err != nil {
 		return 500, nil, err
 	}
-	details := map[string]any{"sessions": len(users), "version": firstString(p, "pluginVersion", "PluginVersion"), "jellyfinVersion": firstString(p, "jellyfinVersion", "JellyfinVersion"), "eventSchemaVersion": schema, "queueDepth": nonNegativeInteger(metrics, "queueDepth", "QueueDepth"), "retries": nonNegativeInteger(metrics, "retries", "Retries", "retryCount", "RetryCount"), "lastHttpCode": nonNegativeInteger(metrics, "lastHttpCode", "LastHttpCode", "lastHttpStatusCode", "LastHttpStatusCode"), "coalescedProgressEvents": nonNegativeInteger(metrics, "coalescedProgressEvents", "CoalescedProgressEvents")}
+	details := map[string]any{"sessions": len(users), "version": firstString(p, "pluginVersion", "PluginVersion"), "jellyfinVersion": firstString(p, "jellyfinVersion", "JellyfinVersion"), "eventSchemaVersion": schema, "heartbeatIntervalSeconds": nonNegativeInteger(p, "heartbeatIntervalSeconds", "HeartbeatIntervalSeconds"), "queueDepth": nonNegativeInteger(metrics, "queueDepth", "QueueDepth"), "retries": nonNegativeInteger(metrics, "retries", "Retries", "retryCount", "RetryCount"), "lastHttpCode": nonNegativeInteger(metrics, "lastHttpCode", "LastHttpCode", "lastHttpStatusCode", "LastHttpStatusCode"), "coalescedProgressEvents": nonNegativeInteger(metrics, "coalescedProgressEvents", "CoalescedProgressEvents")}
 	if transport, ok := ctx.Value(transportKey{}).(pqtls.Transport); ok {
 		details["transport"] = transport
 	}

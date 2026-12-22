@@ -8,8 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -81,14 +79,7 @@ func GetSecurityOverview(ctx context.Context, db *sql.DB, driver string) (Securi
 		return &value.String
 	}
 	res.Plugin = PluginStatus{ServerName: optional(name), Version: optional(version), LastSeen: optional(seen)}
-	timeout := 600
-	if seconds, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PLUGIN_HEARTBEAT_TIMEOUT_SEC"))); err == nil && seconds > 0 {
-		timeout = seconds
-	}
-	if last, err := time.Parse(time.RFC3339Nano, seen.String); err == nil {
-		gap := now.Sub(last)
-		res.Plugin.Connected = gap >= 0 && gap <= time.Duration(timeout)*time.Second
-	}
+	res.Plugin.Connected = PluginOnline(seen.String, PluginTimeout(ctx, db, driver))
 
 	countQuery := func(q string, arg any) int64 {
 		var c int64

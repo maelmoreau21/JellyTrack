@@ -568,7 +568,7 @@ func (h *Handler) adminPluginHealth(w http.ResponseWriter, r *http.Request) {
 		}
 		return n
 	}
-	timeout := positiveEnv("PLUGIN_HEARTBEAT_TIMEOUT_SEC", 600)
+	timeout := security.PluginTimeout(r.Context(), h.db, h.driver).Seconds()
 	gapWarning := positiveEnv("PLUGIN_HEALTH_GAP_WARNING_SEC", math.Max(60, math.Round(timeout)))
 	gapCritical := math.Max(gapWarning+1, positiveEnv("PLUGIN_HEALTH_GAP_CRITICAL_SEC", math.Max(gapWarning+1, math.Round(timeout*1.5))))
 	jitterWarning := positiveEnv("PLUGIN_HEALTH_JITTER_WARNING_SEC", math.Max(30, math.Round(timeout*.3)))
