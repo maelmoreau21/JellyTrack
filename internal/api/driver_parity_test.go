@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -138,8 +139,31 @@ func normalizeParity(value any, path string, ignored map[string]bool) any {
 	return value
 }
 
+// Both databases are queried one after the other, so values taken from the
+// current time differ by the delay between the two calls. The fixture dates are
+// 59 seconds apart or more, so this tolerance cannot hide a wrong one.
+func sameClockReading(path string, a, b any) bool {
+	const tolerance = 10 * time.Second
+	if strings.HasSuffix(path, ".gapSec") {
+		x, xok := a.(float64)
+		y, yok := b.(float64)
+		return xok && yok && math.Abs(x-y) <= tolerance.Seconds()
+	}
+	x, xok := a.(string)
+	y, yok := b.(string)
+	if !xok || !yok {
+		return false
+	}
+	first, err := time.Parse(time.RFC3339, x)
+	if err != nil {
+		return false
+	}
+	second, err := time.Parse(time.RFC3339, y)
+	return err == nil && first.Sub(second).Abs() <= tolerance
+}
+
 func diffParity(path string, a, b any, out *[]string) {
-	if reflect.DeepEqual(a, b) || len(*out) > 12 {
+	if reflect.DeepEqual(a, b) || sameClockReading(path, a, b) || len(*out) > 12 {
 		return
 	}
 	am, aok := a.(map[string]any)
