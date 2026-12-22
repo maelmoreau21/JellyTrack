@@ -59,7 +59,7 @@
     "watchTime": "观众总时长",
     "weekdays": "日,一,二,三,四,五,六",
     "yearlyActivity": "年度活动走势",
-    "viewLogs": "查看日志"
+    "viewLogs": "查看历史记录"
   },
   "cleanup": {
     "abandoned": "已放弃",
@@ -535,7 +535,7 @@
     "moviesFilter": "仅显示电影",
     "musicFilter": "仅显示音乐",
     "musicType": "曲目",
-    "noResults": "未找到符合您搜索条件的日志记录。",
+    "noResults": "没有符合条件的播放记录。",
     "removeFilter": "移除过滤器",
     "searchFilters": "搜索与过滤",
     "searchFiltersDesc": "按用户、媒体、客户端或 IP 进行搜索。",
@@ -581,7 +581,7 @@
         "close": "关闭"
       }
     },
-    "title": "审计日志",
+    "title": "历史记录",
     "toggleColumns": "切换列显示",
     "totalEntries": "个条目总计",
     "typeFilter": "媒体类型",
@@ -818,7 +818,7 @@
     "library": "媒体库",
     "logHealth": "日志健康",
     "logout": "退出登录",
-    "logs": "日志",
+    "logs": "历史记录",
     "myProfile": "我的资料",
     "myWrapped": "我的年度回顾",
     "recentlyAdded": "最近添加",

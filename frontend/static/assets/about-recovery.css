@@ -7,7 +7,7 @@
 .about-historical-brand h1{font-size:30px;line-height:36px;letter-spacing:-.025em;font-weight:700;margin:0}
 .about-historical-heading>p{font-size:18px;line-height:28px;color:var(--muted-foreground);max-width:672px;margin:0}
 .about-historical-version{display:inline-flex;gap:8px;padding:8px 16px;border:1px solid color-mix(in srgb,var(--primary) 20%,transparent);border-radius:999px;background:color-mix(in srgb,var(--primary) 10%,transparent);color:var(--primary);font-size:14px;font-weight:500;line-height:20px}
-.about-historical-card{display:flex;flex-direction:column;gap:24px;padding:24px 0;border:1px solid var(--border);border-radius:16px;background:var(--surface-card);box-shadow:var(--card-shadow);backdrop-filter:blur(4px);min-width:0}
+.about-historical-card{display:flex;flex-direction:column;gap:24px;padding:24px 0;border:1px solid var(--border);border-radius:var(--radius-xl);background:var(--surface-card);box-shadow:var(--card-shadow);backdrop-filter:blur(4px);min-width:0}
 .about-historical-card>header,.about-historical-content{padding:0 24px}
 .about-historical-card h2{display:flex;align-items:center;gap:8px;margin:0;font-size:16px;font-weight:600;line-height:1}
 .about-historical svg{width:20px;height:20px;flex-shrink:0}
@@ -18,7 +18,7 @@
 .dark .about-historical-features li{color:#cbd5e1}
 .about-historical-features li>span{margin-top:2px;flex-shrink:0;color:var(--primary)}
 .about-historical-stack{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
-.about-historical-stack>article{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid #e4e4e780;border-radius:12px;background:#f4f4f580;min-width:0}
+.about-historical-stack>article{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid #e4e4e780;border-radius:var(--radius-lg);background:#f4f4f580;min-width:0}
 .dark .about-historical-stack>article{background:#0f172a99;border-color:#ffffff1a}
 .about-historical-stack>article>svg{color:var(--primary);margin-top:2px}
 .about-historical-tech-name{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}

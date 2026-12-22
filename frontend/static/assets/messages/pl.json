@@ -59,7 +59,7 @@
     "watchTime": "Czas widowni",
     "weekdays": "Nie,Pon,Wt,Śr,Czw,Pt,Sob",
     "yearlyActivity": "Aktywność roczna",
-    "viewLogs": "Zobacz logi"
+    "viewLogs": "Zobacz historię"
   },
   "cleanup": {
     "abandoned": "Porzucone",
@@ -535,7 +535,7 @@
     "moviesFilter": "Tylko filmy",
     "musicFilter": "Tylko muzyka",
     "musicType": "Utwór",
-    "noResults": "Brak wyników dla podanych filtrów.",
+    "noResults": "Brak odtworzeń dla podanych filtrów.",
     "removeFilter": "Usuń filtr",
     "searchFilters": "Szukaj i filtruj",
     "searchFiltersDesc": "Filtrowanie po użytkowniku, tytule lub adresie IP.",
@@ -581,7 +581,7 @@
         "close": "Zamknij"
       }
     },
-    "title": "Logi systemowe",
+    "title": "Historia",
     "toggleColumns": "Ustawienia kolumn",
     "totalEntries": "wszystkich wpisów",
     "typeFilter": "Typ mediów",
@@ -818,7 +818,7 @@
     "library": "Biblioteka",
     "logHealth": "Stan logów",
     "logout": "Wyloguj",
-    "logs": "Dzienniki",
+    "logs": "Historia",
     "myProfile": "Mój profil",
     "myWrapped": "Moje Wrapped",
     "recentlyAdded": "Ostatnio dodane",

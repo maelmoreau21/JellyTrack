@@ -32,11 +32,11 @@ export function createPredictions(app, { pageSignal }) {
               </div>
               <div class="ranking-list">
                 ${trending.slice(0, 8).map((item, i) => `
-                  <a href="/media/${encodeURIComponent(item.id || item.mediaId || item.jellyfinMediaId || '')}?serverId=${encodeURIComponent(item.serverId || '')}" class="ranking-item">
+                  <a href="/media/${encodeURIComponent(item.id || item.mediaId || item.jellyfinMediaId || '')}?serverId=${encodeURIComponent(item.serverId || '')}" data-link class="ranking-item">
                     <span class="ranking-badge">#${i + 1}</span>
                     <div class="ranking-name">
                       <span style="font-weight:700;">${Utils.escapeHtml(item.title)}</span>
-                      <div style="font-size:0.72rem; color:var(--muted-foreground);">${I18n.t('ui.countPlaysThisWeek', { count: item.currentWeekPlays || 0 })}</div>
+                      <div style="font-size:0.72rem; color:var(--muted-foreground);">${item.mediaSubtitle ? `${Utils.escapeHtml(item.mediaSubtitle)} · ` : ''}${I18n.t('ui.countPlaysThisWeek', { count: item.currentWeekPlays || 0 })}</div>
                     </div>
                     <span class="badge ${item.growthPercent > 0 ? 'badge-success' : 'badge-info'}" style="font-size:0.72rem;">
                       ${item.growthPercent > 0 ? `+${Math.round(item.growthPercent * 10) / 10}%` : I18n.t('ui.new')}
@@ -81,7 +81,7 @@ export function createPredictions(app, { pageSignal }) {
         </div>
       `;
       if (topPeaks.length) {
-        const note = document.createElement('p'); note.className = 'text-xs text-muted-foreground'; note.textContent = I18n.t('dashboard.predictionBasis');
+        const note = document.createElement('p'); note.className = 'card-footnote'; note.textContent = I18n.t('dashboard.predictionBasis');
         container.querySelectorAll('.card').item(container.querySelectorAll('.card').length - 1)?.appendChild(note);
       }
     } catch (e) {}

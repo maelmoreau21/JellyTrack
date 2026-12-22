@@ -59,7 +59,7 @@
     "watchTime": "Kijktijd",
     "weekdays": "Zo,Ma,Di,Wo,Do,Vr,Za",
     "yearlyActivity": "Jaarlijkse activiteit",
-    "viewLogs": "Logs bekijken"
+    "viewLogs": "Geschiedenis bekijken"
   },
   "cleanup": {
     "abandoned": "Verlaten",
@@ -535,7 +535,7 @@
     "moviesFilter": "Alleen films",
     "musicFilter": "Alleen muziek",
     "musicType": "Nummer",
-    "noResults": "Geen logs gevonden die aan je criteria voldoen.",
+    "noResults": "Geen weergaven gevonden die aan je criteria voldoen.",
     "removeFilter": "Filter verwijderen",
     "searchFilters": "Zoeken & filters",
     "searchFiltersDesc": "Filter op gebruiker, media, client of IP.",
@@ -581,7 +581,7 @@
         "close": "Sluiten"
       }
     },
-    "title": "Auditlogs",
+    "title": "Geschiedenis",
     "toggleColumns": "Kolommen in-/uitschakelen",
     "totalEntries": "totaal aantal items",
     "typeFilter": "Mediatype",
@@ -818,7 +818,7 @@
     "library": "Bibliotheek",
     "logHealth": "Log-gezondheid",
     "logout": "Uitloggen",
-    "logs": "Logs",
+    "logs": "Geschiedenis",
     "myProfile": "Mijn profiel",
     "myWrapped": "Mijn Wrapped",
     "recentlyAdded": "Recent toegevoegd",

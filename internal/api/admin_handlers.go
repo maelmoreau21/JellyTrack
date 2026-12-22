@@ -386,24 +386,26 @@ func (h *Handler) predictions(w http.ResponseWriter, r *http.Request) {
 	week2 := now.AddDate(0, 0, -14).Format(time.RFC3339Nano)
 
 	tRows, err := h.db.QueryContext(r.Context(), database.Bind(`
-		SELECT m."title", m."jellyfinMediaId", m."type",
+		SELECT m."title", m."jellyfinMediaId", m."type", m."serverId", COALESCE(m."parentId",''), COALESCE(m."artist",''),
 		       COUNT(CASE WHEN p."startedAt" >= ? THEN 1 END) AS "currentPlays",
 		       COUNT(CASE WHEN p."startedAt" >= ? AND p."startedAt" < ? THEN 1 END) AS "prevPlays"
 		FROM "PlaybackHistory" p
 		JOIN "Media" m ON m."id" = p."mediaId"
 		WHERE p."startedAt" >= ? AND p."durationWatched" >= 60 AND `+excludedLibrariesClause(h.driver, "m")+`
-		GROUP BY m."id", m."title", m."jellyfinMediaId", m."type"
+		GROUP BY m."id", m."title", m."jellyfinMediaId", m."type", m."serverId", m."parentId", m."artist"
 		ORDER BY "currentPlays" DESC, m."title", m."id"
 		LIMIT 10
 	`, h.driver), week1, week2, week1, week2)
 
 	trending := []map[string]any{}
+	parents := [][2]string{}
 	if err == nil {
 		defer tRows.Close()
 		for tRows.Next() {
-			var title, jid, mtype string
+			var title, jid, mtype, serverID, parentID, artist string
 			var cur, prev int
-			if tRows.Scan(&title, &jid, &mtype, &cur, &prev) == nil {
+			if tRows.Scan(&title, &jid, &mtype, &serverID, &parentID, &artist, &cur, &prev) == nil {
+				parents = append(parents, [2]string{parentID, artist})
 				growth := 0.0
 				if prev > 0 {
 					growth = float64(cur-prev) / float64(prev) * 100
@@ -412,12 +414,18 @@ func (h *Handler) predictions(w http.ResponseWriter, r *http.Request) {
 					"title":             title,
 					"jellyfinMediaId":   jid,
 					"mediaType":         mtype,
+					"serverId":          serverID,
 					"currentWeekPlays":  cur,
 					"previousWeekPlays": prev,
 					"growthPercent":     growth,
 					"trendScore":        cur*2 + (cur - prev),
 				})
 			}
+		}
+		// Parent lookups need the connection released first on SQLite.
+		tRows.Close()
+		for i, item := range trending {
+			item["mediaSubtitle"] = h.profileMediaSubtitle(r, item["serverId"].(string), item["mediaType"].(string), parents[i][0], parents[i][1])
 		}
 	}
 

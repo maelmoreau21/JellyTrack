@@ -59,7 +59,7 @@
     "watchTime": "Wiedergabezeit",
     "weekdays": "So,Mo,Di,Mi,Do,Fr,Sa",
     "yearlyActivity": "Jahresaktivität",
-    "viewLogs": "Protokolle anzeigen"
+    "viewLogs": "Verlauf anzeigen"
   },
   "cleanup": {
     "abandoned": "Abgebrochen",
@@ -535,7 +535,7 @@
     "moviesFilter": "Nur Filme",
     "musicFilter": "Nur Musik",
     "musicType": "Titel",
-    "noResults": "Keine Einträge entsprechen deinen Kriterien.",
+    "noResults": "Keine Wiedergabe entspricht deinen Kriterien.",
     "removeFilter": "Filter entfernen",
     "searchFilters": "Search & Filters",
     "searchFiltersDesc": "Filter by user, media, client or IP.",
@@ -581,7 +581,7 @@
         "close": "Schließen"
       }
     },
-    "title": "Audit-Protokolle",
+    "title": "Verlauf",
     "toggleColumns": "Toggle Columns",
     "totalEntries": "Einträge gesamt",
     "typeFilter": "Medientyp",
@@ -818,7 +818,7 @@
     "library": "Mediathek",
     "logHealth": "Systemzustand",
     "logout": "Abmelden",
-    "logs": "Protokolle",
+    "logs": "Verlauf",
     "myProfile": "Mein Profil",
     "myWrapped": "Mein Rückblick",
     "recentlyAdded": "Zuletzt hinzugefügt",

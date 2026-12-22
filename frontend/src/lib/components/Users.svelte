@@ -10,6 +10,7 @@
  let loading = $state(true), busy = $state(false), deleting = $state(false), error = $state(''), actionError = $state('');
  let selected = $state<UserSummary | null>(null), deleteError = $state('');
  let pruneResult = $state<PruneResult | null>(null);
+ let confirmPrune = $state(false);
  let modal: HTMLDialogElement;
  const alive = () => !disposed && !signal.aborted;
  const t = (key: string, fallback = '', params: Record<string, string | number> = {}) => String(context.I18n.t(key, params) || fallback);
@@ -52,15 +53,17 @@
   loading = true; error = '';
   try { await load(); } catch (err) { if (alive()) { loading = false; error = err instanceof Error ? err.message : t('ui.loadingFailed'); } }
  }
- async function openDelete(user: UserSummary) { selected = user; pruneResult = null; deleteError = ''; actionError = ''; await tick(); if (alive() && !modal.open) modal.showModal(); }
+ async function openDelete(user: UserSummary) { selected = user; confirmPrune = false; pruneResult = null; deleteError = ''; actionError = ''; await tick(); if (alive() && !modal.open) modal.showModal(); }
  async function confirmDelete() {
   if (deleting || !selected) return; deleting = true;
   try { await context.API.delete(`/api/admin/users/${encodeURIComponent(selected.id)}`); if (!alive()) return; modal.close(); await load(); }
   catch (err) { if (alive()) deleteError = err instanceof Error ? err.message : t('ui.deletionFailed'); }
   finally { if (alive()) deleting = false; }
  }
+ // Deleting accounts is irreversible: explain it and wait for a second click.
+ async function askPrune() { selected = null; pruneResult = null; actionError = ''; confirmPrune = true; await tick(); if (alive() && !modal.open) modal.showModal(); }
  async function prune() {
-  if (busy) return; busy = true; actionError = '';
+  if (busy) return; busy = true; actionError = ''; confirmPrune = false; modal.close();
   try {
    const data = await context.API.postJSON('/api/admin/users/sync-deleted', {}); if (!alive()) return;
    pruneResult = data.result || data; selected = null; await tick(); if (!modal.open) modal.showModal(); await load();
@@ -82,22 +85,23 @@
 </script>
 
 <section class="users-reference" aria-label={title}>
+ <header class="users-card-header"><div><h1><UserIcon name="users"/>{title}</h1><p id="users-count" aria-live="polite">{loading ? t('ui.loadingUsers') : error ? t('ui.usersCouldNotBeLoaded') : t('ui.countUserSFound', '', { count: filtered.length })}</p></div></header>
  <div class="users-toolbar"><div class="users-search"><UserIcon name="search"/><input id="users-search" type="search" placeholder={t('ui.filterByNameOrClient') + '...'} aria-label={t('ui.filterByNameOrClient')} autocomplete="off" disabled={loading || !!error} bind:value={search} oninput={() => page = 1}></div><div class="users-actions">
-  <button type="button" class="users-button users-prune" id="users-prune" title={t('ui.findAndDeleteUsersThatNo')} disabled={loading || !!error || busy} onclick={prune}><UserIcon name={busy ? 'loader' : 'refresh'} className={busy ? 'users-spin' : ''}/><span>{t('ui.purgeDeleted')}</span></button>
+  <button type="button" class="users-button users-prune" id="users-prune" title={t('ui.findAndDeleteUsersThatNo')} disabled={loading || !!error || busy} onclick={askPrune}><UserIcon name={busy ? 'loader' : 'refresh'} className={busy ? 'users-spin' : ''}/><span>{t('ui.purgeDeleted')}</span></button>
   <button type="button" class="users-button" id="users-export-csv" disabled={loading || !!error} onclick={exportCSV}><UserIcon name="download"/><span>{t('ui.csvExport')}</span></button><button type="button" class="users-button" id="users-export-json" disabled={loading || !!error} onclick={() => download(JSON.stringify(filtered,null,2),'application/json','json')}><UserIcon name="download"/><span>{t('ui.jsonExport')}</span></button>
  </div></div>
  <div class="users-filters" role="group" aria-label={t('ui.userFilters')}><span class="users-filter-label"><UserIcon name="filter"/> {t('ui.filters')}</span>
   {#each [['all','',t('ui.allCount', '', { count: users.length })],['inactive30','moon',t('ui.inactive30Days')],['inactive90','userX',t('ui.inactive90Days')],['transcoders','flame',t('ui.heavyTranscoders40')],['never','',t('ui.noActivity0h')]] as [value,glyph,label]}<button type="button" class="users-filter {filterType === value ? 'is-active' : ''}" data-filter={value} aria-pressed={filterType === value} disabled={loading || !!error} onclick={() => { filterType = value; page = 1; }}>{#if glyph}<UserIcon name={glyph}/>{/if}{label}</button>{/each}
  </div>
  <div id="users-action-error" class="users-action-error" role="alert" hidden={!actionError}>{actionError}</div>
- <div class="users-table-card"><header class="users-card-header"><div><h1><UserIcon name="users"/>{title}</h1><p id="users-count" aria-live="polite">{loading ? t('ui.loadingUsers') : error ? t('ui.usersCouldNotBeLoaded') : t('ui.countUserSFound', '', { count: filtered.length })}</p></div></header>
+ <div class="users-table-card">
   <div class="users-card-content"><div class="users-table-scroll"><table class="users-table" aria-label={title}><thead><tr><th scope="col" class="users-rank">#</th><th scope="col">{t('users.colUser','Utilisateur')}</th><th scope="col" class="users-right">{t('ui.timeWatched')}</th><th scope="col" class="users-right">{t('users.colSessions')}</th><th scope="col" class="users-center">{t('ui.streamMode')}</th><th scope="col">{t('ui.favoriteClient')}</th><th scope="col" class="users-right">{t('users.colLastActive','Dernière Act.')}</th><th scope="col" class="users-right users-actions-column">Actions</th></tr></thead>
    <tbody id="users-body" aria-busy={loading}>
     {#if loading}{#each Array(8) as _}<tr class="users-loading-row"><td colspan="8"><div class="skeleton"></div></td></tr>{/each}
     {:else if error}<tr><td colspan="8" class="users-empty"><span role="alert">{error}</span><button type="button" class="users-button" id="users-retry" onclick={retry}>{t('ui.retry')}</button></td></tr>
     {:else}{#each rows as u,index}<tr>
      <td class="users-rank">{(currentPage-1)*pageSize+index+1}</td><td><div class="users-identity"><a class="users-profile-link" href={'/users/'+encodeURIComponent(u.id)+(u.serverId?'?serverId='+encodeURIComponent(u.serverId):'')} data-link><span class="users-avatar"><span>{initials(u)}</span><img src={'/api/jellyfin/user-image?userId='+encodeURIComponent(u.jellyfinUserId||u.id)+'&fallback=none'+(u.serverId?'&serverId='+encodeURIComponent(u.serverId):'')} alt={u.username} width="28" height="28" loading="lazy" onerror={imageError}></span><span>{u.username}</span></a>{#if u.jellyfinUserId.startsWith('oidc-')}<span class="users-orphan">{t('ui.orphanedSso')}</span>{/if}</div></td>
-     <td class="users-right users-hours"><strong>{u.totalHours}</strong> h</td><td class="users-right users-muted">{u.sessionsCount}</td><td class="users-center">{#if u.sessionsCount > 0}<div class="users-stream-mode"><span class="users-direct" title="DirectPlay">{100-u.transcodeRatio}% DP</span><span class="users-muted">/</span><span class={u.transcodeRatio>=50?'users-transcode':'users-muted'} title="Transcode">{u.transcodeRatio}% TC</span></div>{:else}<span class="users-muted users-small">-</span>{/if}</td>
+     <td class="users-right users-hours"><strong>{u.totalHours}</strong> h</td><td class="users-right users-muted">{u.sessionsCount}</td><td class="users-center">{#if u.sessionsCount > 0}<div class="users-stream-mode">{#if u.transcodeRatio>=50}<span class="users-transcode">{t('common.transcode')} {u.transcodeRatio}%</span>{:else}<span class="users-direct" title={`${t('common.transcode')} ${u.transcodeRatio}%`}>{t('common.directPlay')} {100-u.transcodeRatio}%</span>{/if}</div>{:else}<span class="users-muted users-small">-</span>{/if}</td>
      <td><span class="users-client"><UserIcon name="monitor"/><span title={u.favoriteClient}>{u.favoriteClient}</span></span></td><td class="users-right users-last-active">{#if u.lastActive}{lastActive(u.lastActive)}{:else}<span class="users-never">{t('ui.never')}</span>{/if}</td><td class="users-right"><button type="button" class="users-delete" data-user-id={u.id} title={t('ui.deleteTheUserFromJellytrack')} aria-label={t('ui.deleteNameFromJellytrack', '', { name: u.username })} onclick={() => openDelete(u)}><UserIcon name="trash"/></button></td>
     </tr>{:else}<tr><td colspan="8" class="users-empty">{t('ui.noUserMatchesThisFilter')}</td></tr>{/each}{/if}
    </tbody></table></div>
@@ -106,6 +110,7 @@
  </div>
  <dialog class="users-dialog" aria-labelledby="users-dialog-title" bind:this={modal} oncancel={event => { if(deleting)event.preventDefault(); }} onclick={backdrop}><button type="button" class="users-dialog-close" aria-label={t('ui.close')} disabled={deleting} onclick={closeModal}><UserIcon name="close"/></button><div id="users-dialog-content">
   {#if selected}<header><h2 id="users-dialog-title" class="users-danger"><UserIcon name="trash"/>{t('ui.deleteTheUserFromJellytrack')}</h2><p>{t('ui.areYouSureYouWantTo', '', { name: selected.username })}</p></header><div class="users-dialog-body"><p>{t('ui.thisPermanentlyDeletesTheUserS')}</p><div class="users-warning">⚠️ {t('ui.ifThisUserStillExistsIn')}</div><p class="users-danger users-small" id="users-delete-error" role="alert" hidden={!deleteError}>{deleteError}</p></div><footer><button type="button" class="users-button" data-dialog-close disabled={deleting} onclick={closeModal}>{t('ui.cancel')}</button><button type="button" class="users-button users-button-danger" id="users-confirm-delete" disabled={deleting} onclick={confirmDelete}><UserIcon name={deleting?'loader':'trash'} className={deleting?'users-spin':''}/><span>{deleting?t('ui.deleting'):t('ui.deletePermanently')}</span></button></footer>
+  {:else if confirmPrune}<header><h2 id="users-dialog-title"><UserIcon name="refresh"/>{t('ui.purgeDeleted')}</h2></header><div class="users-dialog-body"><p>{t('ui.findAndDeleteUsersThatNo')}</p></div><footer><button type="button" class="users-button" onclick={closeModal}>{t('ui.cancel')}</button><button type="button" class="users-button users-button-danger" id="users-prune-confirm" onclick={prune}>{t('ui.purgeDeleted')}</button></footer>
   {:else if pruneResult}<header><h2 id="users-dialog-title"><UserIcon name="check" className="users-green"/>{t('ui.jellyfinUserCleanup')}</h2><p>{t('ui.syncWithYourJellyfinServersFinished')}</p></header><div class="users-dialog-body">{#if Number(pruneResult.totalPruned)>0}<p class="users-green">{t('ui.countUserSDeletedFromJellytrack', '', { count: Number(pruneResult.totalPruned) })}</p><ul class="users-pruned-list">{#each pruneResult.prunedUsers||[] as name}<li>{name}</li>{/each}</ul>{:else}<p class="users-small">{t('ui.noOrphanedUserFound')}</p>{/if}{#if pruneResult.skippedServers?.length}<p class="users-warning">{t('ui.countServerSSkippedAccountList', '', { count: pruneResult.skippedServers.length })}</p>{/if}</div><footer><button type="button" class="users-button users-button-primary" data-dialog-close onclick={closeModal}>{t('ui.close')}</button></footer>{/if}
  </div></dialog>
 </section>

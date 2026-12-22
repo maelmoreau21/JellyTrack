@@ -228,7 +228,7 @@ svg {
 .brand-logo {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: 0 0 15px var(--primary-glow);
 }
 
@@ -1970,7 +1970,7 @@ input[type="checkbox"]:checked + .switch-toggle::after {
 
 .about-logo-box {
   width: 72px; height: 72px;
-  border-radius: 1rem;
+  border-radius: var(--radius-xl);
   background: linear-gradient(135deg, rgba(99,102,241,0.12), rgba(6,182,212,0.12));
   border: 1px solid var(--border);
   display: flex; align-items: center; justify-content: center;
@@ -2960,7 +2960,7 @@ html:not(.dark) .auth-card {
   justify-content: center;
   gap: 0.65rem;
   height: 2.75rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-lg);
   background: linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #06b6d4 100%);
   color: #ffffff !important;
   font-weight: 600;
@@ -3116,7 +3116,7 @@ html:not(.dark) .auth-card {
 .auth-sso-icon-box {
   width: 40px;
   height: 40px;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-lg);
   background: linear-gradient(135deg, #4f46e5, #06b6d4);
   display: flex;
   align-items: center;
@@ -3163,7 +3163,7 @@ html:not(.dark) .auth-card {
   width: 100%;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
-  border-radius: 1rem;
+  border-radius: var(--radius-xl);
   padding: 0.65rem 0.85rem;
   display: flex;
   align-items: center;
@@ -3186,7 +3186,7 @@ html:not(.dark) .auth-theme-card {
 .auth-theme-icon-box {
   width: 36px;
   height: 36px;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3771,6 +3771,13 @@ html.dark .time-pill-btn.active {
   font-weight: 600;
 }
 
+.app-chip-warning {
+  background: rgba(245, 158, 11, 0.12);
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.3);
+  font-weight: 600;
+}
+
 .app-chip-error {
   background: rgba(239, 68, 68, 0.1);
   color: #ef4444;
@@ -3779,45 +3786,29 @@ html.dark .time-pill-btn.active {
 }
 
 /* Live Streams Panel Enhanced */
-.live-stream-timeline-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 0.75rem;
-  border-radius: var(--radius-md);
-  transition: background 0.15s ease;
-}
+.live-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 0.75rem; }
+.live-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.5rem 0.85rem; align-items: start; padding: 0.85rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-soft); }
+.live-poster { width: 52px; height: 78px; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-nested); }
+.live-poster.square { height: 52px; }
+.live-poster img { width: 100%; height: 100%; object-fit: cover; }
+.live-info { min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.live-title { font-size: 0.95rem; font-weight: 700; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-title:hover { color: var(--primary); }
+.live-sub, .live-who { font-size: 0.8rem; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-who strong { color: var(--foreground); margin-right: 0.4rem; }
+.live-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem; }
+.live-tags .badge { font-size: 0.75rem; }
+.live-actions { display: flex; gap: 0.35rem; }
+.live-actions .btn { width: 34px; height: 34px; padding: 0; justify-content: center; }
+.live-stop:hover { background: var(--destructive); border-color: var(--destructive); color: var(--destructive-foreground); }
+.live-progress { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.6rem; font-size: 0.75rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.live-track { flex: 1; height: 6px; border-radius: 999px; background: rgba(148, 163, 184, 0.2); overflow: hidden; }
+.live-track > div { height: 100%; border-radius: inherit; background: var(--primary); transition: width 0.4s ease; }
+.live-row.is-paused .live-track > div { background: #f59e0b; }
 
-.live-stream-timeline-row:hover {
-  background: var(--surface-nested);
-}
 
-.gantt-avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 0.75rem;
-  flex-shrink: 0;
-}
 
-.gantt-track {
-  width: 100%;
-  height: 8px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.15);
-  overflow: hidden;
-  margin-top: 0.35rem;
-}
 
-.gantt-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.4s ease;
-}
 
 /* Yearly Heatmap */
 .yearly-heatmap-wrapper {
@@ -4445,7 +4436,6 @@ html:not(.dark) .quality-badge-4k {
   .card, .chart-card { padding: 1rem; }
   .stream-card { flex-wrap: wrap; gap: 0.65rem; padding: 0.75rem; }
   .stream-info { flex-basis: calc(100% - 60px); }
-  .live-stream-timeline-row { flex-wrap: wrap; }
   .pagination, .pager { flex-wrap: wrap; gap: 0.75rem; }
   .modal-header, .modal-body, .modal-footer { padding: 1rem; }
   .modal-header, .modal-footer { flex-shrink: 0; }
@@ -4617,3 +4607,38 @@ select option, select optgroup {
 }
 
 .attendance-card { grid-column: 1 / -1; min-width: 0; }
+
+.dashboard-banner, .dashboard-tablist { margin-bottom: 0; }
+.card-footnote { margin: 0.75rem 0 0; font-size: 0.75rem; color: var(--muted-foreground); }
+
+/* Squircle corners. Browsers without corner-shape keep the plain radius.
+   A superellipse looks tighter than an arc, hence the larger radii. */
+@supports (corner-shape: squircle) {
+  :root {
+    --radius: 1.5rem;
+    --radius-sm: 0.7rem;
+    --radius-md: 1rem;
+    --radius-lg: 1.5rem;
+    --radius-xl: 1.9rem;
+    --radius-2xl: 2.6rem;
+  }
+  *, *::before, *::after { corner-shape: squircle; }
+  /* Dots, spinners, switches and progress bars stay perfectly round. */
+  .server-dot, .pulse-dot, .feature-dot, .switch-toggle, .switch-toggle::after, .auth-sso-spinner, .auth-sso-ping,
+  .auth-glow-blob-1, .auth-glow-blob-2, .live-track, .live-track > div, .mr-event, .mr-hist-filters button > i,
+  .jt-profile .profile-legend button > span, .jt-profile .profile-live-dot, .jt-settings .settings-switch,
+  .jt-settings .settings-switch::before, .jt-settings .settings-badge::before, .wrapped-days-clock > * { corner-shape: round; }
+}
+
+/* Fingers need larger targets than a mouse pointer. */
+@media (pointer: coarse) {
+  .btn, .form-input, .form-select, .segment-btn, .header-filter-btn, .dash-tab-btn, .time-pill-btn, .page-header .header-filter-btn { min-height: 40px; }
+  .live-actions .btn { width: 40px; height: 40px; }
+}
+@media (max-width: 639px) {
+  /* Two figures per row: half the scrolling, easier to compare. */
+  .stat-grid-5, .stat-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  .stat-grid-5 > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .system-health-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .system-health-bar > * { flex-shrink: 0; }
+}

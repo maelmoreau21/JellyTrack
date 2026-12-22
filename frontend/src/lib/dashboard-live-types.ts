@@ -12,6 +12,7 @@ export interface DashboardLiveStream {
   mediaId?: string;
   posterItemId?: string;
   mediaTitle?: string;
+  mediaSubtitle?: string;
   mediaType?: string;
   progressPercent?: number;
   playMethod?: string;
@@ -33,7 +34,6 @@ export interface DashboardLiveContext {
   streams: DashboardLiveStream[];
   liveBandwidth: number;
   liveBandwidthKnown: boolean;
-  forceCardsView: boolean;
   multiServer: boolean;
   isAdmin: boolean;
   t: Translate;

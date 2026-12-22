@@ -5,7 +5,7 @@
     "recent": "Récents",
     "recentlyAdded": "Ajoutés récemment",
     "users": "Utilisateurs",
-    "logs": "Journaux",
+    "logs": "Historique",
     "newsletter": "Newsletter",
     "media": "Médias",
     "mediaOverview": "Catalogue",
@@ -100,7 +100,7 @@
     "watchTime": "Temps visionnage",
     "weekdays": "Dim,Lun,Mar,Mer,Jeu,Ven,Sam",
     "yearlyActivity": "Activité Annuelle",
-    "viewLogs": "Voir les logs"
+    "viewLogs": "Voir l'historique"
   },
   "cleanup": {
     "abandoned": "Abandonné",
@@ -576,7 +576,7 @@
     "moviesFilter": "Films",
     "musicFilter": "Musique",
     "musicType": "Piste",
-    "noResults": "Aucun log ne correspond à vos critères.",
+    "noResults": "Aucune lecture ne correspond à vos critères.",
     "removeFilter": "Supprimer le filtre",
     "searchFilters": "Recherche & Filtres",
     "searchFiltersDesc": "Filtrer par utilisateur, média, client ou IP.",
@@ -622,7 +622,7 @@
         "close": "Fermer"
       }
     },
-    "title": "Journaux",
+    "title": "Historique",
     "toggleColumns": "Colonnes affichées",
     "totalEntries": "entrées au total",
     "typeFilter": "Type de média",
@@ -700,7 +700,7 @@
     "genreDiversity": "Diversité de la Bibliothèque (Top Genres)",
     "genreDiversityDesc": "Répartition des médias par genre (catégories principales).",
     "lastAdded": "Nouveauté",
-    "libraries": "collections",
+    "libraries": "Collections",
     "libraryCollections": "Collections",
     "libraryDetailsTitle": "Détails par Collection",
     "mp3Label": "MP3",

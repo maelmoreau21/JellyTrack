@@ -31,31 +31,6 @@
                 <svg class="nav-icon text-emerald" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
                 <span>{t('dashboard.lastBackup')}: {lastBackup}</span>
               </div>
-            </div>
-
-            <div class="stat-grid" style="margin-bottom:1rem;">
-              <div class="stat-card-modern">
-                <div class="stat-header">
-                  <span class="stat-title">{t('dashboard.activeStreams') || 'Flux actifs'}</span>
-                  {@html current.icon("checkCircle")}
-                </div>
-                <div class="stat-num metric-glow-emerald">{counts.activeStreams}</div>
-                <div class="stat-desc">{t('ui.trackedSessions')}</div>
-              </div>
-              <div class="stat-card-modern">
-                <div class="stat-header">
-                  <span class="stat-title">{t('dashboard.openPlaybackOrphans') || 'Lectures orphelines ouvertes'}</span>
-                  <svg class="nav-icon text-amber" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                </div>
-                <div class="stat-num metric-glow-amber">{counts.openPlaybackOrphans}</div>
-                <div class="stat-desc">{t('ui.playsNeverClosed')}</div>
-              </div>
-              <div class="stat-card-modern">
-                <div class="stat-header">
-                  <span class="stat-title">{t('dashboard.excludedLibraries') || 'Bibliothèques exclues'}</span>
-                  <svg class="nav-icon text-violet" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 3 18 18M4 7h3m4 0h9M4 12h16M4 17h11"/></svg>
-                </div>
-                <div class="stat-num metric-glow-violet">{excludedCount}</div>
-                <div class="stat-desc">{t('ui.activeFilters')}</div>
-              </div>
+              {#if (counts.openPlaybackOrphans || 0) > 0}<a class="app-chip app-chip-warning" href="/admin/health" data-link>{counts.openPlaybackOrphans} {t('ui.orphanPlaybacks')}</a>{/if}
+              {#if excludedCount > 0}<a class="app-chip" href="/settings/media" data-link>{t('dashboard.excludedLibraries')}: {excludedCount}</a>{/if}
             </div>

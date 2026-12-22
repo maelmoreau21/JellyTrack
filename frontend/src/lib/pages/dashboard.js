@@ -48,14 +48,14 @@ export async function renderDashboard(app) {
   const mediaButtonType = type => type === 'Audio' ? 'MusicAlbum' : type;
   const updateMediaButtons = () => document.querySelectorAll('#dash-media-filter .header-filter-btn').forEach(btn => {
     const type = btn.dataset.type;
-    const active = currentMediaType ? type === currentMediaType : type ? !excludedTypes.includes(mediaButtonType(type)) : excludedTypes.length === 0;
+    const active = currentMediaType ? type === currentMediaType : type ? excludedTypes.length > 0 && !excludedTypes.includes(mediaButtonType(type)) : excludedTypes.length === 0;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
   const updateServerButtons = () => {
     const selected = currentServerId.split(',').filter(Boolean);
     document.querySelectorAll('#dash-server-filter-container .header-filter-btn').forEach(btn => {
-      const active = btn.dataset.serverId ? selected.length === 0 || selected.includes(btn.dataset.serverId) : selected.length === 0;
+      const active = btn.dataset.serverId ? selected.includes(btn.dataset.serverId) : selected.length === 0;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
@@ -97,13 +97,12 @@ export async function renderDashboard(app) {
   let activeTab = 'overview';
   let liveStreamsData = [];
   let liveBandwidth = 0, liveBandwidthKnown = true;
-  let forceCardsView = false;
   let selectedHeatmapYear = new Date().getFullYear();
   let selectedHeatmapLib = '_total';
   let selectedMonthlyYear = new Date().getFullYear();
 
-  // Read saved dashboard order (0..9)
-  const DEFAULT_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  // Live playback comes first: it is what people open the dashboard for.
+  const DEFAULT_ORDER = [6, 0, 1, 2, 3, 4, 5, 7, 8, 9];
   let dashboardOrder = [...DEFAULT_ORDER];
   try {
     const savedOrder = JSON.parse(localStorage.getItem('JellyTrack-dashboard-order') || 'null');
@@ -315,7 +314,7 @@ export async function renderDashboard(app) {
     }
 
     window.JellyTrackUI.dashboardLive(container, {
-      streams: liveStreamsData, liveBandwidth, liveBandwidthKnown, forceCardsView,
+      streams: liveStreamsData, liveBandwidth, liveBandwidthKnown,
       multiServer: Boolean(State.navigation.multiServer), isAdmin: Boolean(State.user?.isAdmin), t: I18n.t.bind(I18n)
     });
   };
@@ -340,7 +339,7 @@ export async function renderDashboard(app) {
       if (pageSignal.aborted) return;
 
       // Update Today Stats Banner
-      dashboardFrame.setToday(Utils.formatNumber(dashboardData.todayPlays || 0), String(dashboardData.todayHours ?? 0) + 'h', Utils.formatNumber(dashboardData.todayActiveUsers || 0));
+      dashboardFrame.setToday(Utils.formatNumber(dashboardData.todayPlays || 0), Utils.formatNumber(Number(dashboardData.todayHours) || 0) + 'h', Utils.formatNumber(dashboardData.todayActiveUsers || 0));
 
       renderDraggableDashboardBlocks();
       loadPredictions();
@@ -456,7 +455,7 @@ export async function renderDashboard(app) {
       4: () => `
         <div class="card">
           <div class="card-header">
-            <div class="card-title-group" style="display:flex; justify-content:space-between; align-items:center; width:100%; flex-wrap:wrap; gap:0.5rem;">
+            <div class="card-title-group" style="display:flex; flex-direction:row; justify-content:space-between; align-items:center; width:100%; flex-wrap:wrap; gap:0.5rem;">
               <div>
                 <div class="card-title">${I18n.t('charts.yearlyActivity') || "📅 Carte thermique d'activité annuelle"}</div>
                 <div class="card-subtitle" id="dash-heatmap-summary">${I18n.t('ui.sessionsRecordedOverTheYear')}</div>
@@ -489,12 +488,12 @@ export async function renderDashboard(app) {
             </div>
             <div class="ranking-list" id="dash-top-users-list">
               ${(d.topUsers || []).length > 0 ? (d.topUsers || []).slice(0, 5).map((u, i) => `
-                <a href="/users/${encodeURIComponent(u.id || u.jellyfinUserId || '')}" class="ranking-item">
+                <a href="/users/${encodeURIComponent(u.id || u.jellyfinUserId || '')}" data-link class="ranking-item">
                   <span class="ranking-badge">#${i + 1}</span>
                   <div class="ranking-name">
                     <span style="font-weight:700;">${Utils.escapeHtml(u.username)}</span>
                   </div>
-                  <span class="ranking-value">${u.hours || 0}h</span>
+                  <span class="ranking-value">${Utils.formatNumber(u.hours || 0)}h</span>
                 </a>
               `).join('') : `<div class="text-muted-foreground text-sm" style="padding:1rem;">${I18n.t('ui.noRecordedActivity')}</div>`}
             </div>
@@ -518,7 +517,7 @@ export async function renderDashboard(app) {
       6: () => `
         <div class="card" id="dash-live-panel">
           <div class="card-header">
-            <div class="card-title-group" style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+            <div class="card-title-group" style="display:flex; flex-direction:row; justify-content:space-between; align-items:center; width:100%;">
               <div>
                 <div class="card-title" style="display:flex; align-items:center; gap:0.5rem;">
                   ${window.JellyTrackNavigation.icon("activity")}
@@ -569,7 +568,7 @@ export async function renderDashboard(app) {
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap:1.25rem;">
           <div class="chart-card" style="grid-column:span 1; min-width:0;">
             <div class="card-header">
-              <div class="card-title-group" style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+              <div class="card-title-group" style="display:flex; flex-direction:row; justify-content:space-between; align-items:center; width:100%;">
                 <div>
                   <div class="card-title">📈 ${I18n.t('ui.monthlyViewing')}</div>
                   <div class="card-subtitle">${I18n.t('ui.totalHoursPerMonth')}</div>
@@ -667,7 +666,7 @@ export async function renderDashboard(app) {
       const description = ['moviesWatched', 'seriesWatched', 'musicListened', 'booksSpent'][index];
       card.children[0].querySelector('span').textContent = I18n.t(`dashboard.${prefix}Card`);
       card.children[1].querySelector('span').textContent = I18n.t(`dashboard.${['moviesViews', 'seriesPlays', 'musicTitles', 'booksOpened'][index]}`);
-      card.children[2].textContent = `${b[`${prefix === 'movies' ? 'movie' : prefix}Hours`] || 0}h ${I18n.t(`dashboard.${description}`)}`;
+      card.children[2].textContent = `${Utils.formatNumber(b[`${prefix === 'movies' ? 'movie' : prefix}Hours`] || 0)}h ${I18n.t(`dashboard.${description}`)}`;
     });
 
     // Wire Draggable Move Buttons
@@ -1119,15 +1118,6 @@ export async function renderDashboard(app) {
         btnToggleEdit.classList.toggle('btn-primary', isDraggableEditing);
         btnToggleEdit.classList.toggle('btn-secondary', !isDraggableEditing);
         renderDraggableDashboardBlocks();
-      };
-    }
-
-    // Live view toggle (Gantt vs Cards)
-    const btnLiveView = document.getElementById('btn-toggle-live-view');
-    if (btnLiveView) {
-      btnLiveView.onclick = () => {
-        forceCardsView = !forceCardsView;
-        renderLiveStreamsBlock();
       };
     }
 

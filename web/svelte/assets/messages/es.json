@@ -59,7 +59,7 @@
     "watchTime": "Tiempo de reproducción",
     "weekdays": "Dom,Lun,Mar,Mié,Jue,Vie,Sáb",
     "yearlyActivity": "Actividad anual",
-    "viewLogs": "Ver registros"
+    "viewLogs": "Ver el historial"
   },
   "cleanup": {
     "abandoned": "Abandonado",
@@ -535,7 +535,7 @@
     "moviesFilter": "Solo películas",
     "musicFilter": "Solo música",
     "musicType": "Pista",
-    "noResults": "No hay registros que coincidan con tus criterios.",
+    "noResults": "Ninguna reproducción coincide con tus criterios.",
     "removeFilter": "Eliminar filtro",
     "searchFilters": "Búsqueda y filtros",
     "searchFiltersDesc": "Filtrar por usuario, medio, cliente o IP.",
@@ -581,7 +581,7 @@
         "close": "Cerrar"
       }
     },
-    "title": "Registros de auditoría",
+    "title": "Historial",
     "toggleColumns": "Alternar columnas",
     "totalEntries": "entradas en total",
     "typeFilter": "Tipo de medio",
@@ -818,7 +818,7 @@
     "library": "Biblioteca",
     "logHealth": "Estado de logs",
     "logout": "Cerrar sesión",
-    "logs": "Registros",
+    "logs": "Historial",
     "myProfile": "Mi perfil",
     "myWrapped": "Mi Wrapped",
     "recentlyAdded": "Añadidos recientemente",

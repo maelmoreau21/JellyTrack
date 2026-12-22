@@ -5,7 +5,7 @@
     "recent": "Recent",
     "recentlyAdded": "Recently Added",
     "users": "Users",
-    "logs": "Logs",
+    "logs": "History",
     "newsletter": "Newsletter",
     "media": "Media",
     "mediaOverview": "Overview",
@@ -100,7 +100,7 @@
     "watchTime": "Watch time",
     "weekdays": "Sun,Mon,Tue,Wed,Thu,Fri,Sat",
     "yearlyActivity": "Yearly Activity",
-    "viewLogs": "View logs"
+    "viewLogs": "View history"
   },
   "cleanup": {
     "abandoned": "Abandoned",
@@ -576,7 +576,7 @@
     "moviesFilter": "Movies only",
     "musicFilter": "Music only",
     "musicType": "Track",
-    "noResults": "No logs matching your criteria.",
+    "noResults": "No plays match your criteria.",
     "removeFilter": "Remove filter",
     "searchFilters": "Search & Filters",
     "searchFiltersDesc": "Filter by user, media, client or IP.",
@@ -622,7 +622,7 @@
         "close": "Close"
       }
     },
-    "title": "Audit Logs",
+    "title": "History",
     "toggleColumns": "Toggle Columns",
     "totalEntries": "total entries",
     "typeFilter": "Media type",
@@ -700,7 +700,7 @@
     "genreDiversity": "Library Diversity (Top Genres)",
     "genreDiversityDesc": "Distribution of media by genre (top categories).",
     "lastAdded": "New Release",
-    "libraries": "collections",
+    "libraries": "Collections",
     "libraryCollections": "Collections",
     "libraryDetailsTitle": "Collection Details",
     "mp3Label": "MP3",
