@@ -57,3 +57,6 @@ frontend/src/lib/legacy-shell.html
 /docs/**/*.gif
 /docs/**/*.webm
 /docs/**/*.mp4
+
+# Rust rewrite build artifacts
+rust/target/

@@ -1,0 +1,110 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/jellytrack-core",
+    "crates/jellytrack-db",
+    "crates/jellytrack-jellyfin",
+    "crates/jellytrack-plugin",
+    "crates/jellytrack-auth",
+    "crates/jellytrack-stats",
+    "crates/jellytrack-backup",
+    "crates/jellytrack-web",
+    "crates/jellytrack-cli",
+]
+
+[workspace.package]
+version = "3.4.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# Internal workspace crates
+jellytrack-core = { path = "crates/jellytrack-core" }
+jellytrack-db = { path = "crates/jellytrack-db" }
+jellytrack-jellyfin = { path = "crates/jellytrack-jellyfin" }
+jellytrack-plugin = { path = "crates/jellytrack-plugin" }
+jellytrack-auth = { path = "crates/jellytrack-auth" }
+jellytrack-stats = { path = "crates/jellytrack-stats" }
+jellytrack-backup = { path = "crates/jellytrack-backup" }
+jellytrack-web = { path = "crates/jellytrack-web" }
+
+# Async runtime & HTTP
+tokio = { version = "1", features = ["full"] }
+tokio-stream = "0.1"
+futures-core = "0.3"
+axum = "0.8"
+http = "1"
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "trace", "cors"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rustls = "0.23"
+rustls-pemfile = "2"
+tokio-rustls = "0.26"
+
+# Serialization & Errors
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# Observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Database
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "chrono", "uuid"] }
+
+# Date/time, identifiers, networking, geo & text
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+uuid = { version = "1", features = ["v4", "serde"] }
+url = "2"
+ipnet = "2"
+maxminddb = "0.25"
+regex = "1"
+unicode-normalization = "0.1"
+
+# Cryptography, auth & archives
+bcrypt = "0.17"
+scrypt = "0.11"
+jsonwebtoken = "9"
+rsa = "0.9"
+aes-gcm = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+rand = "0.9"
+base64 = "0.22"
+hex = "0.4"
+flate2 = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+# Embedding, CLI, environment & testing
+include_dir = "0.7"
+clap = { version = "4", features = ["derive"] }
+dotenvy = "0.15"
+tempfile = "3"
+
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+
+# Relax pedantic lints that add boilerplate without improving correctness
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"

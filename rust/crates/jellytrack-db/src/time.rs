@@ -1,0 +1,116 @@
+//! Timestamp parsing and formatting compatible with SQLite, PostgreSQL, and Go.
+
+use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
+
+use crate::error::{DbError, DbResult};
+
+const OFFSET_LAYOUTS: &[&str] = &["%Y-%m-%d %H:%M:%S%.f%#z", "%Y-%m-%dT%H:%M:%S%.f%#z"];
+
+const NAIVE_LAYOUTS: &[&str] = &["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"];
+
+/// Parses every timestamp format stored or emitted by SQLite, PostgreSQL, and
+/// Go JellyTrack:
+/// - RFC 3339 / RFC 3339 Nano (`2026-10-07T10:00:00.123456789Z`, `+02:00`, ...)
+/// - PostgreSQL text output (`2026-10-07 10:00:00.123456+00`, `+02:00`, `Z`)
+/// - SQLite `CURRENT_TIMESTAMP` (`2026-10-07 10:00:00`) — treated as UTC
+/// - ISO-8601 without timezone (`2026-10-07T10:00:00`) — treated as UTC
+pub fn parse_time(value: &str) -> DbResult<DateTime<Utc>> {
+    if let Ok(parsed) = DateTime::parse_from_rfc3339(value) {
+        return Ok(parsed.with_timezone(&Utc));
+    }
+
+    for layout in OFFSET_LAYOUTS {
+        if let Ok(parsed) = DateTime::parse_from_str(value, layout) {
+            return Ok(parsed.with_timezone(&Utc));
+        }
+    }
+
+    for layout in NAIVE_LAYOUTS {
+        if let Ok(parsed) = NaiveDateTime::parse_from_str(value, layout) {
+            return Ok(parsed.and_utc());
+        }
+    }
+
+    Err(DbError::InvalidTimestamp(value.to_owned()))
+}
+
+/// Formats a UTC timestamp in RFC 3339 Nano form matching Go's
+/// `time.RFC3339Nano` (trailing fractional zeros omitted, `Z` suffix).
+pub fn format_utc(dt: DateTime<Utc>) -> String {
+    let raw = dt.to_rfc3339_opts(SecondsFormat::Nanos, true);
+    let Some(without_z) = raw.strip_suffix('Z') else {
+        return raw;
+    };
+    let Some((prefix, frac)) = without_z.split_once('.') else {
+        return raw;
+    };
+    let trimmed = frac.trim_end_matches('0');
+    if trimmed.is_empty() {
+        format!("{prefix}Z")
+    } else {
+        format!("{prefix}.{trimmed}Z")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+
+    use super::*;
+
+    #[test]
+    fn parses_all_supported_database_layouts() {
+        let expected_whole = Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap();
+        assert_eq!(parse_time("2026-10-07T10:00:00Z").unwrap(), expected_whole);
+        assert_eq!(parse_time("2026-10-07 10:00:00").unwrap(), expected_whole);
+        assert_eq!(parse_time("2026-10-07T10:00:00").unwrap(), expected_whole);
+        assert_eq!(
+            parse_time("2026-10-07 10:00:00+00").unwrap(),
+            expected_whole
+        );
+        assert_eq!(
+            parse_time("2026-10-07 12:00:00+02:00").unwrap(),
+            expected_whole
+        );
+        assert_eq!(
+            parse_time("2026-10-07 12:00:00+02").unwrap(),
+            expected_whole
+        );
+
+        let expected_frac = Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap()
+            + chrono::Duration::nanoseconds(123_456_789);
+        assert_eq!(
+            parse_time("2026-10-07T10:00:00.123456789Z").unwrap(),
+            expected_frac
+        );
+        assert_eq!(
+            parse_time("2026-10-07 10:00:00.123456789+00:00").unwrap(),
+            expected_frac
+        );
+        assert_eq!(
+            parse_time("2026-10-07 10:00:00.123456789").unwrap(),
+            expected_frac
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_timestamps() {
+        assert!(matches!(
+            parse_time("not-a-timestamp"),
+            Err(DbError::InvalidTimestamp(_))
+        ));
+        assert!(parse_time("").is_err());
+    }
+
+    #[test]
+    fn format_utc_matches_go_rfc3339_nano() {
+        let whole = Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap();
+        assert_eq!(format_utc(whole), "2026-10-07T10:00:00Z");
+
+        let millis = whole + chrono::Duration::milliseconds(250);
+        assert_eq!(format_utc(millis), "2026-10-07T10:00:00.25Z");
+
+        let nanos = whole + chrono::Duration::nanoseconds(123_456_789);
+        assert_eq!(format_utc(nanos), "2026-10-07T10:00:00.123456789Z");
+    }
+}

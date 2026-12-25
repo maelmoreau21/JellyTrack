@@ -186,3 +186,39 @@ jobs:
           docker logs pgpq; docker logs pgclassic; exit 1
       - name: Strict mode negotiates ML-KEM and refuses the classical server
         run: go test -count=1 -v -run 'PostQuantum|Classical' ./internal/database/
+
+  rust-test-and-lint:
+    name: Rust Format, Clippy, Tests & Release Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend from its canonical sources
+        run: npm ci --prefix frontend && npm run build --prefix frontend
+
+      - name: Ensure Rust stable toolchain with rustfmt and clippy
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path rust/Cargo.toml --check
+
+      - name: Run Clippy across workspace
+        run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
+
+      - name: Build Rust release binary
+        run: cargo build --manifest-path rust/Cargo.toml --release -p jellytrack-cli

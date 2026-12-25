@@ -1,0 +1,66 @@
+# ── STAGE 1: Compile the Svelte 5 frontend ──
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-build
+WORKDIR /src/frontend
+COPY frontend/ ./
+RUN npm ci && npm run check && npm run build
+
+# ── STAGE 2: Build Rust release binary ──
+FROM rust:1-slim-bookworm AS builder
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        pkg-config \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+# Copy canonical root migrations, Rust workspace, and compiled Svelte bundle
+COPY migrations/ ./migrations/
+COPY rust/ ./rust/
+COPY --from=frontend-build /src/web/svelte ./web/svelte
+
+RUN cargo build --manifest-path rust/Cargo.toml --release --locked -p jellytrack-cli \
+    && mkdir -p /out \
+    && cp rust/target/release/jellytrack /out/jellytrack \
+    && strip /out/jellytrack
+
+# ── STAGE 3: Minimal non-root runner image ──
+FROM debian:bookworm-slim AS runner
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 1000 jellytrack \
+    && useradd -u 1000 -g jellytrack -s /bin/sh -M jellytrack \
+    && mkdir -p /data/backups /data/logs /tmp \
+    && chown -R jellytrack:jellytrack /data \
+    && chmod 770 /data /data/backups /data/logs \
+    && chmod 1777 /tmp
+
+WORKDIR /app
+
+COPY --from=builder /out/jellytrack /app/jellytrack
+
+ENV PORT=3000 \
+    DATABASE_PATH=/data/jellytrack.db \
+    BACKUP_DIR=/data/backups \
+    LOG_DIR=/data/logs \
+    TZ=UTC
+
+LABEL org.opencontainers.image.source="https://github.com/maelmoreau21/JellyTrack" \
+      org.opencontainers.image.description="JellyTrack — Observability & Analytics for Jellyfin (Rust)" \
+      org.opencontainers.image.licenses="MIT"
+
+USER 1000:1000
+
+EXPOSE 3000
+
+VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["/app/jellytrack", "healthcheck"]
+
+ENTRYPOINT ["/app/jellytrack"]
