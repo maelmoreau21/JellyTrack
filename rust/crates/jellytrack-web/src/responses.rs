@@ -8,9 +8,10 @@ use std::hash::BuildHasher;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use jellytrack_core::config::DatabaseDriver;
 use serde::Serialize;
 use serde_json::json;
+
+pub use jellytrack_db::media::excluded_libraries_clause;
 
 /// Extracts `(limit, offset)` pagination bounds matching Go's `page(r)`.
 ///
@@ -30,6 +31,11 @@ pub fn bounded_int(raw: Option<&str>, default: i64, min: i64, max: i64) -> i64 {
         Ok(value) => value.clamp(min, max),
         Err(_) => min,
     }
+}
+
+/// Builds a 500 JSON error with a user-facing message.
+pub fn server_error(message: &str) -> Response {
+    json_error(StatusCode::INTERNAL_SERVER_ERROR, message)
 }
 
 /// Serializes `value` as UTF-8 JSON with `Cache-Control: no-store`.
@@ -66,11 +72,6 @@ pub fn first_non_empty(values: &[Option<&str>]) -> String {
         }
     }
     String::new()
-}
-
-/// Returns the driver-specific SQL predicate excluding libraries configured in `GlobalSettings`.
-pub fn excluded_libraries_clause(driver: DatabaseDriver, media_alias: &str) -> String {
-    jellytrack_jellyfin::media::excluded_libraries_clause(driver, media_alias)
 }
 
 /// Parses a JSON string array into a `Vec<String>`, returning an empty vector on empty/invalid input.

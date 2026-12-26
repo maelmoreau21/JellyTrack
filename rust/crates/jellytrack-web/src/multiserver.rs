@@ -1,4 +1,4 @@
-//! Multi-server helpers: server verification, connection states, profile lookup,
+//! Multi-server helpers: server probes, connection states, profile lookup,
 //! and concurrent remote Jellyfin session fan-out.
 //!
 //! Mirrors Go's `internal/api/multiserver.go` and `multiserver_sessions.go`.
@@ -9,35 +9,50 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use jellytrack_auth::{AccountIdentity, Principal, jellyfin_id_forms, resolve_account};
-use jellytrack_db::{Database, DbError};
-use jellytrack_jellyfin::Client as JellyfinClient;
+use jellytrack_core::provider::{
+    ProviderCredentials, ProviderError, ProviderKind, ProviderServerInfo,
+};
+use jellytrack_core::security::validate_safe_server_url;
+use jellytrack_db::{Database, DbError, api_time};
+use jellytrack_jellyfin::{Client as JellyfinClient, ProviderRegistry, Session};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+use url::Url;
 
 use crate::responses::first_non_empty;
 use crate::state::AppState;
 
-const VERIFY_SERVER_TIMEOUT: Duration = Duration::from_secs(5);
 const REMOTE_SESSION_TIMEOUT: Duration = Duration::from_secs(15);
 const REMOTE_SESSION_CONCURRENCY: usize = 4;
 
-/// Verifies that `address` + `api_key` reach the Jellyfin server matching `expected_server_id`.
-pub async fn verify_configured_server(
+/// Asks a media server who it is, within `limit`.
+pub async fn probe_server(
+    kind: ProviderKind,
     address: &str,
     api_key: &str,
-    expected_server_id: &str,
-) -> Result<(), String> {
-    let client = JellyfinClient::new(address, api_key).map_err(|e| e.to_string())?;
-    let info = tokio::time::timeout(VERIFY_SERVER_TIMEOUT, client.system_info())
+    limit: Duration,
+) -> Result<ProviderServerInfo, ProviderError> {
+    let credentials = ProviderCredentials {
+        base_url: address.to_owned(),
+        api_key: api_key.to_owned(),
+    };
+    let provider = ProviderRegistry::open(kind, &credentials)?;
+    tokio::time::timeout(limit, provider.system_info())
         .await
-        .map_err(|_| "server verification timed out".to_owned())?
-        .map_err(|e| e.to_string())?;
-    if info.id != expected_server_id {
-        return Err("different Jellyfin server".to_owned());
-    }
-    Ok(())
+        .map_err(|_| ProviderError::Unavailable("server did not answer in time".to_owned()))?
+}
+
+/// Builds the address of `segments` below a configured media server, or `None`
+/// when that server address is not allowed.
+pub(crate) fn server_endpoint(base_url: &str, segments: &[&str]) -> Option<Url> {
+    let mut url = validate_safe_server_url(base_url).ok()?;
+    url.path_segments_mut()
+        .ok()?
+        .pop_if_empty()
+        .extend(segments);
+    Some(url)
 }
 
 /// Returns a map of internal `Server.id` -> `Server.name`.
@@ -99,8 +114,8 @@ pub async fn server_connection_info(db: &Database) -> Result<Vec<ServerConnectio
                     is_active,
                     status,
                     latency_ms,
-                    last_connected_at,
-                    last_attempt_at,
+                    last_connected_at: last_connected_at.map(api_time),
+                    last_attempt_at: last_attempt_at.map(api_time),
                 }
             },
         )
@@ -139,14 +154,14 @@ pub async fn resolve_profile_account(
 
     let rows: Vec<(String, String, String, String, String)> = match db {
         Database::Sqlite(pool) => {
-            let mut q = sqlx::query_as(&bound);
+            let mut q = sqlx::query_as(sqlx::AssertSqlSafe(&*bound));
             for arg in &args {
                 q = q.bind(arg);
             }
             q.fetch_all(pool).await.map_err(|e| e.to_string())?
         }
         Database::Postgres(pool) => {
-            let mut q = sqlx::query_as(&bound);
+            let mut q = sqlx::query_as(sqlx::AssertSqlSafe(&*bound));
             for arg in &args {
                 q = q.bind(arg);
             }
@@ -172,10 +187,33 @@ pub async fn resolve_profile_account(
     })
 }
 
+async fn fetch_server_sessions(url: &str, key: &str) -> Option<Vec<Session>> {
+    let client = JellyfinClient::new(url, key).ok()?;
+    tokio::time::timeout(REMOTE_SESSION_TIMEOUT, client.sessions())
+        .await
+        .ok()?
+        .ok()
+}
+
+fn session_json(session: &Session, server_id: &str, server_name: &str) -> Value {
+    json!({
+        "Id": session.id,
+        "UserId": session.user_id,
+        "UserName": session.user_name,
+        "Client": session.client,
+        "DeviceName": session.device_name,
+        "NowPlayingItem": session.now_playing_item,
+        "PlayState": session.play_state,
+        "RemoteEndPoint": session.remote_end_point,
+        "serverId": server_id,
+        "serverName": server_name,
+        "serverStatus": "online",
+    })
+}
+
 /// Fetches live Jellyfin sessions across all selected active servers with bounded concurrency.
 ///
 /// Mirrors Go's `Handler.remoteSessions(w, r)` returning `(StatusCode, JSON payload)`.
-#[allow(clippy::too_many_lines)]
 pub async fn fetch_remote_sessions(
     state: &AppState,
     principal: Option<&Principal>,
@@ -236,42 +274,21 @@ pub async fn fetch_remote_sessions(
         let own_forms = own.as_ref().map(|a| jellyfin_id_forms(&a.jellyfin_user_id));
 
         join_set.spawn(async move {
-            let Ok(_permit) = sem.acquire_owned().await else {
-                return (id, None);
-            };
-            let Ok(client) = JellyfinClient::new(&url, &key) else {
-                return (id, None);
-            };
-            let Ok(Ok(sessions)) =
-                tokio::time::timeout(REMOTE_SESSION_TIMEOUT, client.sessions()).await
-            else {
-                return (id, None);
-            };
-
-            let mut entries = Vec::new();
-            for session in sessions {
-                if let Some(ref forms) = own_forms
-                    && !forms
-                        .iter()
-                        .any(|form| session.user_id.eq_ignore_ascii_case(form))
-                {
-                    continue;
-                }
-                entries.push(json!({
-                    "Id": session.id,
-                    "UserId": session.user_id,
-                    "UserName": session.user_name,
-                    "Client": session.client,
-                    "DeviceName": session.device_name,
-                    "NowPlayingItem": session.now_playing_item,
-                    "PlayState": session.play_state,
-                    "RemoteEndPoint": session.remote_end_point,
-                    "serverId": id,
-                    "serverName": name,
-                    "serverStatus": "online",
-                }));
-            }
-            (id, Some(entries))
+            let _permit = sem.acquire_owned().await;
+            let sessions = fetch_server_sessions(&url, &key).await.map(|sessions| {
+                sessions
+                    .into_iter()
+                    .filter(|session| {
+                        own_forms.as_ref().is_none_or(|forms| {
+                            forms
+                                .iter()
+                                .any(|form| session.user_id.eq_ignore_ascii_case(form))
+                        })
+                    })
+                    .map(|session| session_json(&session, &id, &name))
+                    .collect::<Vec<_>>()
+            });
+            (id, sessions)
         });
     }
 
@@ -304,4 +321,21 @@ pub async fn fetch_remote_sessions(
             "failedServers": failed,
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::server_endpoint;
+
+    #[test]
+    fn server_endpoint_keeps_the_base_path_and_escapes_segments() {
+        let build = |base: &str| {
+            server_endpoint(base, &["Items", "a/b c"]).map(|url| url.as_str().to_owned())
+        };
+        assert_eq!(
+            build("http://127.0.0.1:8096/jellyfin/").as_deref(),
+            Some("http://127.0.0.1:8096/jellyfin/Items/a%2Fb%20c")
+        );
+        assert_eq!(build("http://169.254.169.254"), None);
+    }
 }

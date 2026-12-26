@@ -16,11 +16,11 @@ use axum::middleware;
 use axum::routing::get;
 use chrono::{Duration, Utc};
 use jellytrack_auth::{
-    AdminPrincipal, AuthManager, EnvLookup, Principal, RequestPeerInfo, SESSION_COOKIE_NAME,
-    cleanup_expired_sessions, detect_base_url_with, global_identity_allowed_with, linked_accounts,
-    require_admin, require_auth, resolve_account, revoke_all_sessions, same_origin_with,
-    stable_user_id, strong_password,
+    AdminPrincipal, AuthManager, EnvLookup, Principal, SESSION_COOKIE_NAME, detect_base_url_with,
+    global_identity_allowed_with, linked_accounts, require_admin, require_auth, resolve_account,
+    same_origin_with, stable_user_id, strong_password,
 };
+use jellytrack_core::requestip::PeerInfo;
 use jellytrack_db::{TestDatabase, format_utc};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -154,9 +154,10 @@ async fn login_cookie_attributes_and_csrf_protected_logout() {
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(payload.to_string()))
         .unwrap();
-    https_req.extensions_mut().insert(RequestPeerInfo {
+    https_req.extensions_mut().insert(PeerInfo {
         remote_addr: "192.0.2.10:5000".to_owned(),
         is_tls: true,
+        ..PeerInfo::default()
     });
     let https_resp = app.clone().oneshot(https_req).await.unwrap();
     assert_eq!(https_resp.status(), StatusCode::OK);
@@ -250,9 +251,10 @@ async fn login_rate_limiting_returns_429_after_five_failures() {
                 r#"{"username":"admin","password":"wrong-password"}"#,
             ))
             .unwrap();
-        req.extensions_mut().insert(RequestPeerInfo {
+        req.extensions_mut().insert(PeerInfo {
             remote_addr: "198.51.100.77:42000".to_owned(),
             is_tls: false,
+            ..PeerInfo::default()
         });
         let resp = app.clone().oneshot(req).await.unwrap();
         if attempt < 5 {
@@ -487,7 +489,7 @@ async fn revoked_and_expired_sessions_rejected_and_fail_closed() {
     let (mgr, tdb, _env) = test_manager().await;
     let pool = tdb.as_sqlite().unwrap();
 
-    let (cookie, _, session_id) = mgr
+    let (cookie, _, _) = mgr
         .create_session_identity(
             Principal {
                 username: "revoked_user".to_owned(),
@@ -521,43 +523,6 @@ async fn revoked_and_expired_sessions_rejected_and_fail_closed() {
     .await
     .unwrap();
     assert!(mgr.authenticate_headers(&hdrs).await.is_none());
-
-    // Cleanup of expired sessions
-    let past = format_utc(Utc::now() - Duration::minutes(5));
-    sqlx::query(
-        r#"INSERT INTO "AuthSession"("id","username","role","expiresAt","createdAt","identity") VALUES('expired-1','old','user',?,?,'{"identityVersion":2}')"#,
-    )
-    .bind(&past)
-    .bind(&past)
-    .execute(pool)
-    .await
-    .unwrap();
-    let deleted = cleanup_expired_sessions(tdb.db()).await.unwrap();
-    assert_eq!(deleted, 1);
-    let _ = session_id;
-
-    // Revoke all sessions helper
-    let (c2, _, _) = mgr
-        .create_session_identity(
-            Principal {
-                username: "user2".to_owned(),
-                role: "user".to_owned(),
-                ..Principal::default()
-            },
-            false,
-            None,
-            "",
-            false,
-        )
-        .await
-        .unwrap();
-    revoke_all_sessions(tdb.db()).await.unwrap();
-    let mut h2 = HeaderMap::new();
-    h2.insert(
-        header::COOKIE,
-        HeaderValue::from_str(&cookie_pair_from_set_cookie(&c2)).unwrap(),
-    );
-    assert!(mgr.authenticate_headers(&h2).await.is_none());
 
     // Fail-closed when GlobalSettings table is unavailable
     let (mgr2, tdb2, _env2) = test_manager().await;

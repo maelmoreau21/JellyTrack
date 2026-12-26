@@ -1,126 +1,30 @@
 //! Integration tests for `jellytrack_web::routes::analytics_history`.
 //!
 //! Mirrors Go's `analytics_recovery_test.go`, `geo_recovery_test.go`,
-//! `history_handlers_test.go`, `history_recovery_test.go`, `history_export_test.go`,
-//! `history_audio_parity_test.go`, `navigation_test.go`, and `navigation_cleanup_test.go`.
+//! `navigation_test.go`, and `navigation_cleanup_test.go`.
+
+mod support;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use axum::Router;
-use axum::body::{Body, to_bytes};
-use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE};
-use axum::http::{Method, Request, StatusCode};
+use axum::body::to_bytes;
+use axum::http::StatusCode;
+use axum::http::header::CACHE_CONTROL;
 use chrono::{Duration, FixedOffset, SecondsFormat, Utc};
-use jellytrack_auth::{AuthManager, Principal};
-use jellytrack_core::config::Config;
-use jellytrack_core::geoip::Resolver as GeoIpResolver;
-use jellytrack_db::{TestDatabase, format_utc};
-use jellytrack_plugin::PluginHandler;
-use jellytrack_web::build_router;
+use jellytrack_auth::Principal;
+use jellytrack_db::format_utc;
 use jellytrack_web::routes::analytics_history::{
-    CleanupNavigationMedia, WrappedTarget, cleanup_abandoned, cleanup_categories,
-    historical_wrapped_visible, recorded_history_audio_bitrate, recovered_wrapped,
+    WrappedTarget, historical_wrapped_visible, recovered_wrapped,
 };
-use jellytrack_web::state::AppState;
-use serde_json::{Map, Value, json};
-use tower::ServiceExt;
+use serde_json::Value;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-const TEST_SESSION_SECRET: &str = "test-session-secret-with-at-least-32-characters-0123456789";
-
-struct TestApp {
-    tdb: TestDatabase,
-    state: AppState,
-    router: Router,
-}
-
-impl TestApp {
-    async fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let tdb = TestDatabase::sqlite_memory().await?;
-        let env: jellytrack_auth::EnvLookup = Arc::new(|key| match key {
-            "JELLYTRACK_SECRET" | "AUTH_SECRET" => Some(TEST_SESSION_SECRET.to_owned()),
-            _ => None,
-        });
-        let auth = Arc::new(AuthManager::with_env(tdb.db().clone(), env));
-        let plugin = Arc::new(PluginHandler::new(tdb.db().clone())?);
-        let cfg = Config {
-            geoip_database_path: "/nonexistent/jellytrack-test-absent.mmdb".to_owned(),
-            ..Config::default()
-        };
-        let state = AppState::with_components(
-            tdb.db().clone(),
-            cfg,
-            auth,
-            plugin,
-            Arc::new(GeoIpResolver::empty()),
-        );
-        let router = build_router(state.clone());
-        Ok(Self { tdb, state, router })
-    }
-
-    async fn create_session_cookie(
-        &self,
-        _session_id: &str,
-        username: &str,
-        role: &str,
-        _identity: Option<&str>,
-    ) -> Result<String, Box<dyn std::error::Error>> {
-        let principal = Principal {
-            username: username.to_owned(),
-            role: role.to_owned(),
-            ..Principal::default()
-        };
-        let (set_cookie, _csrf, _id) = self
-            .state
-            .auth
-            .create_session_identity(principal, false, None, "127.0.0.1:1234", false)
-            .await?;
-        let cookie_pair = set_cookie
-            .split(';')
-            .next()
-            .ok_or("missing session cookie pair")?;
-        Ok(cookie_pair.to_owned())
-    }
-
-    async fn get_with_cookie(
-        &self,
-        uri: &str,
-        cookie: Option<&str>,
-    ) -> Result<(StatusCode, axum::http::HeaderMap, Vec<u8>), Box<dyn std::error::Error>> {
-        let mut builder = Request::builder().method(Method::GET).uri(uri);
-        if let Some(c) = cookie {
-            builder = builder.header(COOKIE, c);
-        }
-        let req = builder.body(Body::empty())?;
-        let resp = self.router.clone().oneshot(req).await?;
-        let status = resp.status();
-        let headers = resp.headers().clone();
-        let bytes = to_bytes(resp.into_body(), usize::MAX).await?.to_vec();
-        Ok((status, headers, bytes))
-    }
-
-    async fn get_json(
-        &self,
-        uri: &str,
-        cookie: Option<&str>,
-    ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
-        let (status, _headers, bytes) = self.get_with_cookie(uri, cookie).await?;
-        let parsed: Value = serde_json::from_slice(&bytes)?;
-        Ok((status, parsed))
-    }
-}
+use support::{TestApp, TestResult};
 
 #[tokio::test]
 async fn auth_and_admin_middleware_enforced_on_all_routes() -> TestResult {
     let app = TestApp::new().await?;
-    let user_cookie = app
-        .create_session_cookie("sess-user", "Alice", "user", None)
-        .await?;
-    let admin_cookie = app
-        .create_session_cookie("sess-admin", "Admin", "admin", None)
-        .await?;
+    let user_cookie = app.create_session_cookie("Alice", "user").await?;
+    let admin_cookie = app.create_session_cookie("Admin", "admin").await?;
 
     // Unauthenticated requests return 401
     for path in [
@@ -187,9 +91,7 @@ async fn auth_and_admin_middleware_enforced_on_all_routes() -> TestResult {
 async fn dashboard_cache_server_activity_and_custom_date_validation() -> TestResult {
     let app = TestApp::new().await?;
     let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
-    let admin = app
-        .create_session_cookie("sess-a", "Admin", "admin", None)
-        .await?;
+    let admin = app.create_session_cookie("Admin", "admin").await?;
 
     let started = format_utc(Utc::now() - Duration::hours(1));
     for q in [
@@ -211,11 +113,15 @@ async fn dashboard_cache_server_activity_and_custom_date_validation() -> TestRes
         "timeRange=custom",
         "from=2026-01-03&to=2026-01-01",
         "from=bad&to=2026-01-01",
+        "timeRange=abc",
     ] {
-        let (status, _) = app
+        let (status, body) = app
             .get_json(&format!("/api/dashboard?{q}"), Some(&admin))
             .await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "query={q}");
+        if q == "timeRange=abc" {
+            assert_eq!(body["error"], "Période invalide.");
+        }
     }
 
     // Valid dashboard returns KPIs, serverActivity, and private cache header
@@ -262,12 +168,46 @@ async fn dashboard_cache_server_activity_and_custom_date_validation() -> TestRes
 }
 
 #[tokio::test]
+async fn binge_analysis_ignores_unknown_viewers() -> TestResult {
+    let app = TestApp::new().await?;
+    let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
+    let admin = app.create_session_cookie("Admin", "admin").await?;
+    for q in [
+        r#"INSERT INTO "Server"("id","jellyfinServerId","name","url") VALUES('s','jf','S','http://s')"#,
+        r#"INSERT INTO "User"("id","serverId","jellyfinUserId","username") VALUES('u','s','ju','User')"#,
+        r#"INSERT INTO "Media"("id","serverId","jellyfinMediaId","title","type","parentId") VALUES('known','s','k','Known','Episode','season-k'),('unknown','s','x','Unknown','Episode','season-x')"#,
+    ] {
+        sqlx::query(q).execute(pool).await?;
+    }
+    for (media, user) in [("known", Some("u")), ("unknown", None)] {
+        for episode in 0..3 {
+            let started = Utc::now() - Duration::hours(5) + Duration::minutes(30 * episode);
+            sqlx::query(
+                r#"INSERT INTO "PlaybackHistory"("id","serverId","userId","mediaId","playMethod","durationWatched","startedAt") VALUES(?,'s',?,?,'DirectPlay',1500,?)"#,
+            )
+            .bind(format!("{media}{episode}"))
+            .bind(user)
+            .bind(media)
+            .bind(format_utc(started))
+            .execute(pool)
+            .await?;
+        }
+    }
+
+    let (status, body) = app.get_json("/api/stats/analysis", Some(&admin)).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["binge"]["totalBingeSessionsMonth"], 1);
+    assert_eq!(body["binge"]["allBingedSeries"][0]["seriesTitle"], "Known");
+
+    app.tdb.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn newsletter_excludes_zapping_but_preserves_downloads() -> TestResult {
     let app = TestApp::new().await?;
     let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
-    let admin = app
-        .create_session_cookie("sess-n", "Admin", "admin", None)
-        .await?;
+    let admin = app.create_session_cookie("Admin", "admin").await?;
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
 
     for q in [
@@ -308,9 +248,7 @@ async fn newsletter_excludes_zapping_but_preserves_downloads() -> TestResult {
 async fn geo_stats_distinguishes_local_located_and_missing() -> TestResult {
     let app = TestApp::new().await?;
     let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
-    let admin = app
-        .create_session_cookie("sess-g", "Admin", "admin", None)
-        .await?;
+    let admin = app.create_session_cookie("Admin", "admin").await?;
 
     for q in [
         r#"INSERT INTO "Server"("id","jellyfinServerId","name","url") VALUES('s','js','S','http://s')"#,
@@ -344,9 +282,7 @@ async fn geo_stats_distinguishes_local_located_and_missing() -> TestResult {
 async fn heatmap_detail_summary_cell_date_and_validation() -> TestResult {
     let app = TestApp::new().await?;
     let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
-    let admin = app
-        .create_session_cookie("sess-hm", "Admin", "admin", None)
-        .await?;
+    let admin = app.create_session_cookie("Admin", "admin").await?;
 
     for q in [
         r#"INSERT INTO "Server"("id","jellyfinServerId","name","url") VALUES('s','js','S','http://s')"#,
@@ -383,176 +319,12 @@ async fn heatmap_detail_summary_cell_date_and_validation() -> TestResult {
     assert_eq!(date_body["sessions"][0]["mediaTitle"], "Matrix");
     assert_eq!(date_body["sessions"][0]["durationMin"], 20);
 
-    app.tdb.close().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn history_filters_drilldowns_telemetry_and_alerts() -> TestResult {
-    let app = TestApp::new().await?;
-    let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
-    let admin = app
-        .create_session_cookie("sess-h", "Admin", "admin", None)
-        .await?;
-
-    let now = format_utc(Utc::now());
-    for q in [
-        r#"INSERT INTO "Server"("id","jellyfinServerId","name","url") VALUES('s','js','Server','http://server')"#,
-        r#"INSERT INTO "User"("id","serverId","jellyfinUserId","username") VALUES('u','s','ju','Alice')"#,
-        r#"INSERT INTO "Media"("id","serverId","jellyfinMediaId","title","type","durationMs","resolution","libraryName") VALUES('m','s','jm','Movie','Movie',600000,'4K','Films'),('a','s','ja','Audio','Audio',600000,NULL,'Music')"#,
-        r#"INSERT INTO "GlobalSettings"("id","resolutionThresholds") VALUES('global','{"smartSecurityThresholds":{"ipAttemptThreshold":1,"ipWindowMinutes":1440,"newCountryGraceMinutes":5}}')"#,
-    ] {
-        sqlx::query(q).execute(pool).await?;
+    for (hour, want) in [(15, 1), (16, 0)] {
+        let uri = format!("/api/heatmap-detail?timeRange=all&day=0&hour={hour}");
+        let (status, body) = app.get_json(&uri, Some(&admin)).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["sessions"].as_array().map(Vec::len), Some(want));
     }
-    sqlx::query(
-        r#"INSERT INTO "PlaybackHistory"("id","serverId","userId","mediaId","playMethod","clientName","deviceName","ipAddress","country","city","durationWatched","startedAt","endedAt","audioCodec","audioLanguage","subtitleCodec","subtitleLanguage","bitrate","pauseCount","audioChanges","subtitleChanges") VALUES('p','s','u','m','DirectPlay','Jellyfin Web','Browser','8.8.8.8','France','Paris',570,?,?,'aac','fre','subrip','eng',256000,2,3,4),('pa','s','u','a','DirectPlay','Android','Phone','192.168.1.2','France','Paris',60,?,?,'flac','eng',NULL,NULL,128000,0,0,0)"#,
-    )
-    .bind(&now)
-    .bind(&now)
-    .bind(&now)
-    .bind(&now)
-    .execute(pool)
-    .await?;
-    sqlx::query(
-        r#"INSERT INTO "TelemetryEvent"("id","serverId","playbackId","eventType","positionMs","metadata","createdAt") VALUES('t','s','p','audio_change',12300,'{"from":{"language":"eng"},"to":{"language":"fre"},"versionName":"Director cut","audioBitrateKbps":320}','2026-10-10T12:00:00Z')"#,
-    )
-    .execute(pool)
-    .await?;
-
-    for (query, want_total) in [
-        ("query=8.8.8.8", 1_i64),
-        ("q=browser", 0),
-        ("device=Browser", 1),
-        ("type=Movie,Audio", 2),
-        ("audio=fre&subtitle=eng&resolution=4K", 1),
-        ("audio=FR%20(aac)&subtitle=EN%20(subrip)", 1),
-        ("subtitle=OFF", 0),
-        ("libraryCategory=movies", 1),
-        ("completion=finished", 1),
-        ("completion=abandoned", 0),
-        ("completion=almost", 0),
-        ("completion=skipped", 1),
-        ("excludeTypes=Audio", 1),
-        ("excludeLibs=Films", 1),
-    ] {
-        let (status, body) = app
-            .get_json(&format!("/api/history?days=all&{query}"), Some(&admin))
-            .await?;
-        assert_eq!(status, StatusCode::OK, "query={query}");
-        assert_eq!(body["total"], want_total, "query={query}");
-
-        if query == "query=8.8.8.8" {
-            let item = &body["items"][0];
-            assert_eq!(item["ipAddress"], "8.8.8.8");
-            assert_eq!(item["resolution"], "4K");
-            assert_eq!(item["pauseCount"], 2);
-            assert_eq!(item["bitrate"], 256.0);
-            assert_eq!(item["audioBitrateKbps"], 320.0);
-            assert_eq!(item["versionName"], "Director cut");
-            assert_eq!(item["telemetryEvents"].as_array().map(Vec::len), Some(1));
-        }
-    }
-
-    // Alerts ignore private IP 192.168.1.2 and flag 8.8.8.8
-    let (_, all_body) = app.get_json("/api/history?days=all", Some(&admin)).await?;
-    assert_eq!(all_body["newCountryAlerts"], 2);
-    assert_eq!(all_body["topHotIps"].as_array().map(Vec::len), Some(1));
-    assert_eq!(all_body["topHotIps"][0]["ipAddress"], "8.8.8.8");
-
-    app.tdb.close().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn history_export_csv_injection_json_live_fallback_and_batch_boundary() -> TestResult {
-    let app = TestApp::new().await?;
-    let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
-    let admin = app
-        .create_session_cookie("sess-exp", "Admin", "admin", None)
-        .await?;
-
-    for q in [
-        r#"INSERT INTO "Server"("id","jellyfinServerId","name","url") VALUES('s','js','Server','http://server')"#,
-        r#"INSERT INTO "User"("id","serverId","jellyfinUserId","username") VALUES('u','s','ju','=Alice')"#,
-        r#"INSERT INTO "Media"("id","serverId","jellyfinMediaId","title","type","resolution") VALUES('video','s','jv','Video','Movie','4K'),('audio','s','ja','Song','Audio',NULL)"#,
-        r#"INSERT INTO "PlaybackHistory"("id","serverId","userId","mediaId","playMethod","durationWatched","startedAt","endedAt","bitrate") VALUES('v1','s','u','video','DirectPlay',125,'2020-01-02T12:00:00Z','2020-01-02T12:03:00Z',600000),('a1','s','u','audio','DirectPlay',120,'2020-01-02T12:00:00Z','2020-01-02T12:02:00Z',NULL)"#,
-        r#"INSERT INTO "ActiveStream"("id","serverId","sessionId","userId","mediaId","playMethod","bitrate","audioCodec","startedAt","lastPingAt") VALUES('as1','s','sess','u','audio','DirectPlay',256000,'aac','2020-01-02','2020-01-02')"#,
-    ] {
-        sqlx::query(q).execute(pool).await?;
-    }
-
-    // JSON export ignores page limit=1 and applies audio-only live fallback
-    let (j_status, j_headers, j_bytes) = app
-        .get_with_cookie("/api/logs/export?format=json&limit=1", Some(&admin))
-        .await?;
-    assert_eq!(j_status, StatusCode::OK);
-    assert_eq!(
-        j_headers
-            .get(CONTENT_DISPOSITION)
-            .and_then(|v| v.to_str().ok()),
-        Some(r#"attachment; filename="jellytrack_logs_export.json""#)
-    );
-    let items: Vec<Value> = serde_json::from_slice(&j_bytes)?;
-    assert_eq!(items.len(), 2);
-    let by_id: HashMap<&str, &Value> = items
-        .iter()
-        .filter_map(|v| Some((v["id"].as_str()?, v)))
-        .collect();
-    assert!(by_id["v1"]["audioBitrateKbps"].is_null());
-    assert_eq!(by_id["a1"]["audioBitrateKbps"], 256.0);
-    assert_eq!(by_id["a1"]["audioCodec"], "aac");
-
-    // CSV export has 17 columns and escapes leading '=' formula injection
-    let (c_status, c_headers, c_bytes) = app
-        .get_with_cookie("/api/logs/export?sort=date_asc", Some(&admin))
-        .await?;
-    assert_eq!(c_status, StatusCode::OK);
-    assert_eq!(
-        c_headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()),
-        Some("text/csv; charset=utf-8")
-    );
-    assert_eq!(
-        c_headers
-            .get(CONTENT_DISPOSITION)
-            .and_then(|v| v.to_str().ok()),
-        Some(r#"attachment; filename="jellytrack_logs_export.csv""#)
-    );
-    let csv_text = std::str::from_utf8(&c_bytes)?;
-    let lines: Vec<&str> = csv_text.lines().collect();
-    assert_eq!(lines.len(), 3);
-    assert_eq!(lines[0].split(',').count(), 17);
-    assert!(lines[1].contains("'=Alice"));
-
-    // Verify 501-row batch boundary retains telemetry on p500
-    let mut tx = pool.begin().await?;
-    for i in 0..501 {
-        sqlx::query(
-            r#"INSERT INTO "PlaybackHistory"("id","serverId","mediaId","playMethod","durationWatched","startedAt","endedAt") VALUES(?,'s','video','DirectPlay',120,'2020-01-03T12:00:00Z','2020-01-03T12:02:00Z')"#,
-        )
-        .bind(format!("p{i:03}"))
-        .execute(&mut *tx)
-        .await?;
-    }
-    tx.commit().await?;
-    sqlx::query(
-        r#"INSERT INTO "TelemetryEvent"("id","serverId","playbackId","eventType","positionMs","createdAt","metadata") VALUES('endbatch','s','p500','start',0,'2020-01-03T12:00:00Z','{"audioBitrateKbps":192}')"#,
-    )
-    .execute(pool)
-    .await?;
-
-    let (_, _, batch_bytes) = app
-        .get_with_cookie(
-            "/api/logs/export?format=json&dateFrom=2020-01-03&dateTo=2020-01-03&limit=1",
-            Some(&admin),
-        )
-        .await?;
-    let batch_items: Vec<Value> = serde_json::from_slice(&batch_bytes)?;
-    assert_eq!(batch_items.len(), 501);
-    let p500 = batch_items
-        .iter()
-        .find(|v| v["id"] == "p500")
-        .ok_or("missing p500")?;
-    assert_eq!(p500["audioBitrateKbps"], 192.0);
 
     app.tdb.close().await?;
     Ok(())
@@ -568,6 +340,9 @@ async fn navigation_context_hides_secrets_and_honors_wrapped_boundaries() -> Tes
         ("2026-10-09T00:00:00+02:00", 10, 1, 10, 9, true),
         ("2026-10-09T00:00:01+02:00", 10, 1, 10, 9, false),
         ("2026-12-01T00:00:00+02:00", 0, 0, 0, 0, true),
+        // 29 February does not exist in 2027: the window ends on 1 March.
+        ("2026-12-15T12:00:00+02:00", 12, 1, 2, 29, true),
+        ("2026-11-30T12:00:00+02:00", 12, 1, 2, 29, false),
     ] {
         let dt = chrono::DateTime::parse_from_rfc3339(iso)?.with_timezone(&tz);
         assert_eq!(
@@ -579,9 +354,7 @@ async fn navigation_context_hides_secrets_and_honors_wrapped_boundaries() -> Tes
 
     let app = TestApp::new().await?;
     let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
-    let user = app
-        .create_session_cookie("sess-nav", "Alice", "user", None)
-        .await?;
+    let user = app.create_session_cookie("Alice", "user").await?;
 
     sqlx::query(
         r#"INSERT INTO "GlobalSettings"("id","wrappedVisible","wrappedPeriodEnabled","pluginApiKey","discordWebhookUrl") VALUES('global',1,0,'secret-plugin','secret-discord')"#,
@@ -597,10 +370,13 @@ async fn navigation_context_hides_secrets_and_honors_wrapped_boundaries() -> Tes
     let (status, body) = app.get_json("/api/navigation", Some(&user)).await?;
     assert_eq!(status, StatusCode::OK);
     let obj = body.as_object().ok_or("expected object")?;
-    assert_eq!(obj.len(), 3);
+    assert_eq!(obj.len(), 5);
     assert_eq!(obj["multiServer"], true);
     assert_eq!(obj["wrappedVisible"], true);
+    assert!(obj["newsletterVisible"].is_boolean());
+    assert!(obj["newsletterPost"].is_boolean());
     assert!(obj.get("pluginApiKey").is_none());
+    assert!(obj.get("discordWebhookUrl").is_none());
 
     sqlx::query(r#"UPDATE "GlobalSettings" SET "wrappedVisible"=0"#)
         .execute(pool)
@@ -633,28 +409,21 @@ async fn cleanup_categories_and_wrapped_helpers_match_go_parity() -> TestResult 
         sqlx::query(q).execute(pool).await?;
     }
 
-    let (abandoned, duplicates) = cleanup_categories(app.tdb.db()).await?;
+    let admin = app.create_session_cookie("Admin", "admin").await?;
+    let (status, cleanup) = app.get_json("/api/admin/cleanup", Some(&admin)).await?;
+    assert_eq!(status, StatusCode::OK);
+    let abandoned = cleanup["abandonedMedia"]
+        .as_array()
+        .ok_or("abandoned list")?;
+    let duplicates = cleanup["duplicateMedia"]
+        .as_array()
+        .ok_or("duplicate list")?;
     assert_eq!(abandoned.len(), 1);
-    assert!((abandoned[0].max_completion - 15.0).abs() < 1e-9);
-    assert_eq!(abandoned[0].title, "Series — Episode");
+    assert_eq!(abandoned[0]["maxCompletion"], 15.0);
+    assert_eq!(abandoned[0]["title"], "Series — Episode");
     // MusicAlbums excluded from duplicates; Series1 + Series2 are duplicates
     assert_eq!(duplicates.len(), 2);
-    assert!(duplicates.iter().all(|m| m.media_type == "Series"));
-
-    // Custom completion rules test
-    let audio_item = CleanupNavigationMedia {
-        id: "aud".to_owned(),
-        server_id: "s1".to_owned(),
-        jellyfin_media_id: "ja".to_owned(),
-        title: "Track".to_owned(),
-        media_type: "Audio".to_owned(),
-        duration_ms: 100_000,
-        max_completion: 15.0,
-        ..Default::default()
-    };
-    assert!(cleanup_abandoned(&audio_item, None));
-    let disabled_rules = json!({ "libraries": { "music": { "completionEnabled": false } } });
-    assert!(!cleanup_abandoned(&audio_item, disabled_rules.as_object()));
+    assert!(duplicates.iter().all(|m| m["type"] == "Series"));
 
     // Wrapped helper returns continuous years and parent series title
     let admin_principal = Principal {
@@ -687,21 +456,4 @@ async fn cleanup_categories_and_wrapped_helpers_match_go_parity() -> TestResult 
 
     app.tdb.close().await?;
     Ok(())
-}
-
-#[test]
-fn recorded_history_audio_bitrate_only_uses_explicit_positive_values() {
-    let check = |v: Value| -> Option<f64> {
-        let obj: Map<String, Value> = v.as_object()?.clone();
-        recorded_history_audio_bitrate(&obj)
-    };
-    assert_eq!(check(json!({ "audioBitrate": 192_000.0 })), Some(192.0));
-    assert_eq!(check(json!({ "audioBitrate": 256.0 })), Some(256.0));
-    assert_eq!(
-        check(json!({ "audioBitrateKbps": 12_000.0 })),
-        Some(12_000.0)
-    );
-    assert_eq!(check(json!({ "bitrate": 256_000.0 })), None);
-    assert_eq!(check(json!({ "audioBitrateKbps": -128.0 })), None);
-    assert_eq!(check(json!({ "audioBitrateKbps": "256" })), None);
 }

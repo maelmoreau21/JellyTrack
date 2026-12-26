@@ -3,6 +3,8 @@
 //! Mirrors Go's `Handler.recoveredRows`, `mediaNumber`, `mediaString`,
 //! `mediaQuality`, and `historicalLibraryKey`.
 
+use std::convert::identity;
+
 use chrono::{DateTime, NaiveDateTime, Utc};
 use jellytrack_core::config::DatabaseDriver;
 use jellytrack_db::{Database, bind_query, format_utc};
@@ -23,6 +25,8 @@ pub enum SqlArg {
     Int(i64),
     /// 64-bit floating-point parameter.
     Float(f64),
+    /// Timestamp parameter (RFC 3339 text on SQLite, `TIMESTAMPTZ` on PostgreSQL).
+    Time(DateTime<Utc>),
 }
 
 impl From<String> for SqlArg {
@@ -49,6 +53,22 @@ impl From<f64> for SqlArg {
     }
 }
 
+/// Binds every [`SqlArg`] of a dynamic query for the given driver.
+macro_rules! bind_args {
+    ($query:expr, $args:expr, $time:expr) => {{
+        let mut query = $query;
+        for arg in $args {
+            query = match arg {
+                SqlArg::Text(s) => query.bind(s),
+                SqlArg::Int(i) => query.bind(*i),
+                SqlArg::Float(f) => query.bind(*f),
+                SqlArg::Time(at) => query.bind($time(*at)),
+            };
+        }
+        query
+    }};
+}
+
 /// Executes a dynamic SQL query across SQLite or PostgreSQL and converts each row
 /// into a JSON object map matching Go's `recoveredRows` contract.
 pub async fn query_json_rows(
@@ -59,27 +79,13 @@ pub async fn query_json_rows(
     let bound = bind_query(raw_sql, db.driver());
     match db {
         Database::Sqlite(pool) => {
-            let mut q = sqlx::query(&bound);
-            for arg in args {
-                q = match arg {
-                    SqlArg::Text(s) => q.bind(s),
-                    SqlArg::Int(i) => q.bind(*i),
-                    SqlArg::Float(f) => q.bind(*f),
-                };
-            }
-            let rows = q.fetch_all(pool).await?;
+            let q = sqlx::query(sqlx::AssertSqlSafe(&*bound));
+            let rows = bind_args!(q, args, format_utc).fetch_all(pool).await?;
             Ok(rows.iter().map(decode_sqlite_row).collect())
         }
         Database::Postgres(pool) => {
-            let mut q = sqlx::query(&bound);
-            for arg in args {
-                q = match arg {
-                    SqlArg::Text(s) => q.bind(s),
-                    SqlArg::Int(i) => q.bind(*i),
-                    SqlArg::Float(f) => q.bind(*f),
-                };
-            }
-            let rows = q.fetch_all(pool).await?;
+            let q = sqlx::query(sqlx::AssertSqlSafe(&*bound));
+            let rows = bind_args!(q, args, identity).fetch_all(pool).await?;
             Ok(rows.iter().map(decode_pg_row).collect())
         }
     }
@@ -94,26 +100,12 @@ pub async fn query_scalar_i64(
     let bound = bind_query(raw_sql, db.driver());
     match db {
         Database::Sqlite(pool) => {
-            let mut q = sqlx::query_scalar::<_, i64>(&bound);
-            for arg in args {
-                q = match arg {
-                    SqlArg::Text(s) => q.bind(s),
-                    SqlArg::Int(i) => q.bind(*i),
-                    SqlArg::Float(f) => q.bind(*f),
-                };
-            }
-            q.fetch_one(pool).await
+            let q = sqlx::query_scalar(sqlx::AssertSqlSafe(&*bound));
+            bind_args!(q, args, format_utc).fetch_one(pool).await
         }
         Database::Postgres(pool) => {
-            let mut q = sqlx::query_scalar::<_, i64>(&bound);
-            for arg in args {
-                q = match arg {
-                    SqlArg::Text(s) => q.bind(s),
-                    SqlArg::Int(i) => q.bind(*i),
-                    SqlArg::Float(f) => q.bind(*f),
-                };
-            }
-            q.fetch_one(pool).await
+            let q = sqlx::query_scalar(sqlx::AssertSqlSafe(&*bound));
+            bind_args!(q, args, identity).fetch_one(pool).await
         }
     }
 }
@@ -220,21 +212,14 @@ fn decode_pg_cell(row: &PgRow, idx: usize, type_name: &str) -> Value {
             .map(|v| Value::String(v.to_string()))
             .or_else(|_| row.try_get::<String, _>(idx).map(Value::String))
             .unwrap_or(Value::Null),
+        "NUMERIC" => row
+            .try_get_raw(idx)
+            .ok()
+            .and_then(|raw| decode_pg_numeric(raw.as_bytes().ok()?))
+            .unwrap_or(Value::Null),
         _ => {
             if let Ok(s) = row.try_get::<String, _>(idx) {
-                if type_name == "NUMERIC" {
-                    if let Ok(whole) = s.parse::<i64>() {
-                        return Value::Number(whole.into());
-                    }
-                    if let Ok(num) = s.parse::<f64>() {
-                        return float_to_value(num);
-                    }
-                }
                 Value::String(s)
-            } else if let Ok(n) = row.try_get::<i64, _>(idx) {
-                Value::Number(n.into())
-            } else if let Ok(f) = row.try_get::<f64, _>(idx) {
-                float_to_value(f)
             } else if let Ok(bytes) = row.try_get::<Vec<u8>, _>(idx) {
                 Value::String(String::from_utf8_lossy(&bytes).into_owned())
             } else {
@@ -242,6 +227,55 @@ fn decode_pg_cell(row: &PgRow, idx: usize, type_name: &str) -> Value {
             }
         }
     }
+}
+
+/// Decodes PostgreSQL's binary `NUMERIC`, the type of `SUM(bigint)` and of decimal
+/// divisions: digit count, weight, sign and scale, then base-10000 digits.
+///
+/// Whole values stay integers so that callers can read them with `as_i64`.
+fn decode_pg_numeric(bytes: &[u8]) -> Option<Value> {
+    const NEGATIVE: u16 = 0x4000;
+    let mut words = bytes
+        .as_chunks()
+        .0
+        .iter()
+        .map(|pair| u16::from_be_bytes(*pair));
+    let count = i32::from(words.next()?);
+    let weight = i32::from(words.next()?.cast_signed());
+    let sign = words.next()?;
+    let _scale = words.next()?;
+    if sign != 0 && sign != NEGATIVE {
+        return None; // NaN or infinity
+    }
+
+    let exponent = weight + 1 - count;
+    let digits: Vec<u16> = words.collect();
+    let whole = u32::try_from(exponent).ok().and_then(|power| {
+        digits
+            .iter()
+            .try_fold(0_i64, |acc, &digit| {
+                acc.checked_mul(10_000)?.checked_add(i64::from(digit))
+            })?
+            .checked_mul(10_000_i64.checked_pow(power)?)
+    });
+    if let Some(whole) = whole {
+        return Some(Value::from(if sign == NEGATIVE { -whole } else { whole }));
+    }
+
+    let mantissa = digits
+        .iter()
+        .fold(0.0_f64, |acc, &digit| acc * 10_000.0 + f64::from(digit));
+    // Dividing by an exact power of ten rounds once; multiplying by 1e-4 rounds twice.
+    let value = if exponent < 0 {
+        mantissa / 10_000_f64.powi(-exponent)
+    } else {
+        mantissa * 10_000_f64.powi(exponent)
+    };
+    Some(float_to_value(if sign == NEGATIVE {
+        -value
+    } else {
+        value
+    }))
 }
 
 fn normalize_column_value(name: &str, value: Value, driver: DatabaseDriver) -> Value {
@@ -377,17 +411,41 @@ pub fn historical_library_key(value: &str) -> String {
 
     match normalized.as_str() {
         "movie" | "movies" | "film" | "films" => "movies".to_owned(),
-        "filmsuhd" | "moviesuhd" | "film4k" | "movie4k" => "filmsuhd".to_owned(),
+        "filmsuhd" | "moviesuhd" | "film4k" | "films4k" | "movie4k" | "movies4k" => {
+            "filmsuhd".to_owned()
+        }
         "tv" | "tvshow" | "tvshows" | "series" | "show" | "shows" | "seriestv" => {
             "tvshows".to_owned()
         }
         "seriesuhd" | "tvshowsuhd" | "series4k" | "tv4k" => "seriesuhd".to_owned(),
         "music" | "musics" | "musique" | "musiques" | "album" | "albums" => "music".to_owned(),
-        "book" | "books" | "audiobook" | "audiobooks" | "comic" | "comics" | "comicbook"
-        | "comicbooks" => "books".to_owned(),
+        "book" | "books" | "livre" | "livres" | "audiobook" | "audiobooks" | "comic" | "comics"
+        | "comicbook" | "comicbooks" => "books".to_owned(),
         "photo" | "photos" => "photos".to_owned(),
         "homevideo" | "homevideos" => "homevideos".to_owned(),
         "livetv" => "livetv".to_owned(),
         _ => normalized,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::decode_pg_numeric;
+
+    #[test]
+    fn decodes_postgres_binary_numeric() {
+        let decode = |words: &[u16]| {
+            let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+            decode_pg_numeric(&bytes)
+        };
+        assert_eq!(decode(&[0, 0, 0, 0]), Some(json!(0)));
+        // 4200000, stored without its trailing zero digit group
+        assert_eq!(decode(&[1, 1, 0, 0, 420]), Some(json!(4_200_000)));
+        assert_eq!(decode(&[2, 1, 0x4000, 0, 1, 5]), Some(json!(-10_005)));
+        assert_eq!(decode(&[2, 0, 0, 4, 66, 6667]), Some(json!(66.6667)));
+        assert_eq!(decode(&[1, 0xFFFF, 0, 2, 2500]), Some(json!(0.25)));
+        assert_eq!(decode(&[0, 0, 0xC000, 0]), None); // NaN
     }
 }

@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::http::header::{
     ACCEPT_ENCODING, ALLOW, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
@@ -29,10 +29,12 @@ const PAGE_METHOD_NOT_ALLOWED_BODY: &str = r#"{"error":"This address is a JellyT
 
 #[derive(Debug, Clone)]
 struct PrecompressedAsset {
-    plain: Vec<u8>,
-    compressed: Option<Vec<u8>>,
-    etag: String,
-    gzip_etag: String,
+    plain: Bytes,
+    compressed: Option<Bytes>,
+    etag: HeaderValue,
+    gzip_etag: HeaderValue,
+    etag_str: String,
+    gzip_etag_str: String,
     content_type: &'static str,
 }
 
@@ -163,10 +165,10 @@ fn serve_precompressed(req: &Request, url_path: &str, asset: &PrecompressedAsset
             .and_then(|v| v.to_str().ok())
             .is_some_and(accepts_gzip);
 
-    let (data, etag) = if use_gzip && let Some(ref gz) = asset.compressed {
-        (gz.as_slice(), asset.gzip_etag.as_str())
+    let (data, etag_str, etag_val) = if use_gzip && let Some(ref gz) = asset.compressed {
+        (gz.clone(), asset.gzip_etag_str.as_str(), &asset.gzip_etag)
     } else {
-        (asset.plain.as_slice(), asset.etag.as_str())
+        (asset.plain.clone(), asset.etag_str.as_str(), &asset.etag)
     };
 
     let cache_control = asset_cache_control(url_path);
@@ -174,14 +176,14 @@ fn serve_precompressed(req: &Request, url_path: &str, asset: &PrecompressedAsset
         .headers()
         .get(IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|inm| inm.split(',').any(|tag| tag.trim() == etag));
+        .is_some_and(|inm| inm.split(',').any(|tag| tag.trim() == etag_str));
 
     let mut resp = if not_modified {
         StatusCode::NOT_MODIFIED.into_response()
     } else if req.method() == Method::HEAD {
         Response::new(Body::empty())
     } else {
-        (StatusCode::OK, data.to_vec()).into_response()
+        (StatusCode::OK, data).into_response()
     };
 
     let headers = resp.headers_mut();
@@ -191,9 +193,7 @@ fn serve_precompressed(req: &Request, url_path: &str, asset: &PrecompressedAsset
     if use_gzip {
         headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
-    if let Ok(etag_val) = HeaderValue::from_str(etag) {
-        headers.insert(ETAG, etag_val);
-    }
+    headers.insert(ETAG, etag_val.clone());
     resp
 }
 
@@ -218,21 +218,31 @@ fn serve_bytes(
 }
 
 fn build_precompressed(path: &str, data: Vec<u8>) -> PrecompressedAsset {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+    let mut encoder = GzEncoder::new(Vec::with_capacity(data.len() / 2), Compression::best());
     let compressed = if encoder.write_all(&data).is_ok() {
-        encoder.finish().ok().filter(|gz| gz.len() < data.len())
+        encoder
+            .finish()
+            .ok()
+            .filter(|gz| gz.len() < data.len())
+            .map(Bytes::from)
     } else {
         None
     };
 
     let digest = hex::encode(Sha256::digest(&data));
-    let etag = format!("\"{digest}\"");
-    let gzip_etag = format!("\"{digest}-gzip\"");
+    let etag_str = format!("\"{digest}\"");
+    let gzip_etag_str = format!("\"{digest}-gzip\"");
+    let etag =
+        HeaderValue::from_str(&etag_str).unwrap_or_else(|_| HeaderValue::from_static("\"\""));
+    let gzip_etag =
+        HeaderValue::from_str(&gzip_etag_str).unwrap_or_else(|_| HeaderValue::from_static("\"\""));
     PrecompressedAsset {
-        plain: data,
+        plain: Bytes::from(data),
         compressed,
         etag,
         gzip_etag,
+        etag_str,
+        gzip_etag_str,
         content_type: mime_for_path(path),
     }
 }
@@ -351,7 +361,7 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
     headers.insert(
         HeaderName::from_static("content-security-policy"),
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
         ),
     );
     headers.insert(

@@ -3,7 +3,8 @@
 //! Mirrors Go's `internal/cleanup/cleanup_test.go`.
 
 use chrono::{Duration, TimeZone, Utc};
-use jellytrack_db::{TestDatabase, format_utc};
+use jellytrack_db::testdb::TEST_POSTGRES_URL_ENV;
+use jellytrack_db::{Database, TestDatabase, format_utc};
 use jellytrack_stats::cleanup::{
     cleanup_orphaned_sessions, consolidate_playback_history, purge_expired, telemetry_retention,
 };
@@ -102,6 +103,75 @@ async fn cleanup_and_consolidation() -> TestResult {
 
     let deleted_tel = telemetry_retention(tdb.db(), 90).await?;
     assert_eq!(deleted_tel, 1);
+
+    tdb.close().await?;
+    Ok(())
+}
+
+/// The plugin writes `lastPingAt` with `CURRENT_TIMESTAMP`, which SQLite prints
+/// with a space where bound parameters use `T`.
+async fn assert_live_stream_survives(db: &Database) -> TestResult {
+    let statements = [
+        r#"INSERT INTO "Server" ("id","jellyfinServerId","name","url") VALUES ('s','j','S','http://s')"#,
+        r#"INSERT INTO "User" ("id","serverId","jellyfinUserId","username") VALUES ('u','s','ju','U')"#,
+        r#"INSERT INTO "Media" ("id","serverId","jellyfinMediaId","title","type") VALUES ('live','s','1','Live','Movie'),('old','s','2','Old','Movie')"#,
+        r#"INSERT INTO "ActiveStream" ("id","serverId","sessionId","userId","mediaId","playMethod","lastPingAt") VALUES ('live','s','live','u','live','DirectPlay',CURRENT_TIMESTAMP),('old','s','old','u','old','DirectPlay','2020-01-01T00:00:00Z')"#,
+        r#"INSERT INTO "PlaybackHistory" ("id","serverId","userId","mediaId","playMethod","startedAt") VALUES ('live','s','u','live','DirectPlay',CURRENT_TIMESTAMP),('old','s','u','old','DirectPlay',CURRENT_TIMESTAMP)"#,
+    ];
+    let still_open = r#"SELECT "id" FROM "PlaybackHistory" WHERE "endedAt" IS NULL"#;
+    for sql in statements {
+        match db {
+            Database::Sqlite(pool) => sqlx::query(sql).execute(pool).await.map(|_| ())?,
+            Database::Postgres(pool) => sqlx::query(sql).execute(pool).await.map(|_| ())?,
+        }
+    }
+
+    let result = cleanup_orphaned_sessions(db, 600).await?;
+    assert_eq!(result.deleted_streams, 1);
+    assert_eq!(result.closed_sessions, 1);
+    let open: Vec<String> = match db {
+        Database::Sqlite(pool) => sqlx::query_scalar(still_open).fetch_all(pool).await?,
+        Database::Postgres(pool) => sqlx::query_scalar(still_open).fetch_all(pool).await?,
+    };
+    assert_eq!(open, ["live"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn orphan_cleanup_keeps_streams_pinged_by_the_plugin() -> TestResult {
+    let tdb = TestDatabase::sqlite_memory().await?;
+    assert_live_stream_survives(tdb.db()).await?;
+    tdb.close().await?;
+
+    if let Some(tdb) = TestDatabase::postgres_from_env(TEST_POSTGRES_URL_ENV).await? {
+        assert_live_stream_survives(tdb.db()).await?;
+        tdb.close().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn orphan_cleanup_keeps_an_end_written_by_a_stop_event() -> TestResult {
+    let tdb = TestDatabase::sqlite_memory().await?;
+    let pool = tdb.as_sqlite().ok_or("expected sqlite pool")?;
+    for sql in [
+        r#"INSERT INTO "Server" ("id","jellyfinServerId","name","url") VALUES ('s','j','S','http://s')"#,
+        r#"INSERT INTO "Media" ("id","serverId","jellyfinMediaId","title","type") VALUES ('m','s','1','M','Movie')"#,
+        r#"INSERT INTO "PlaybackHistory" ("id","serverId","mediaId","playMethod","startedAt","durationWatched") VALUES ('a','s','m','DirectPlay','2026-01-01T00:00:00Z',10),('b','s','m','DirectPlay','2026-01-01T00:00:00Z',10)"#,
+        // Closing `a` stops `b`, as a stop event landing during the loop would.
+        r#"CREATE TRIGGER "stopDuringCleanup" AFTER UPDATE ON "PlaybackHistory" WHEN NEW."id"='a' BEGIN UPDATE "PlaybackHistory" SET "endedAt"='2026-01-01T01:00:00Z', "durationWatched"=3600 WHERE "id"='b'; END"#,
+    ] {
+        sqlx::query(sql).execute(pool).await?;
+    }
+
+    let result = cleanup_orphaned_sessions(tdb.db(), 600).await?;
+    assert_eq!(result.closed_sessions, 1);
+    let kept: (String, i64) = sqlx::query_as(
+        r#"SELECT "endedAt", "durationWatched" FROM "PlaybackHistory" WHERE "id"='b'"#,
+    )
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(kept, ("2026-01-01T01:00:00Z".to_owned(), 3600));
 
     tdb.close().await?;
     Ok(())

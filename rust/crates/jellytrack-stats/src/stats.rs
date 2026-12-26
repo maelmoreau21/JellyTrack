@@ -10,36 +10,6 @@ use sqlx::Row;
 use crate::error::{StatsError, StatsResult};
 use crate::parity::round_decimals;
 
-/// Backward-compatible summary dashboard DTO.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DashboardResult {
-    /// Period duration in days.
-    pub period_days: i32,
-    /// Total play count.
-    pub views: i64,
-    /// Total watched duration in milliseconds.
-    pub duration_ms: i64,
-    /// Total active users.
-    pub users: i64,
-    /// Total available media items.
-    pub media: i64,
-    /// Daily activity series.
-    pub activity: Vec<serde_json::Value>,
-}
-
-/// Top directors, actors, and studios from the media catalog.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeepStatsResult {
-    /// Top directors with play/item counts.
-    pub directors: Vec<CreditStatItem>,
-    /// Top actors with play/item counts.
-    pub actors: Vec<CreditStatItem>,
-    /// Top studios with play/item counts.
-    pub studios: Vec<CreditStatItem>,
-}
-
 /// Name + count entry for directors, actors, and studios.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,7 +75,7 @@ pub async fn get_predictions(db: &Database) -> StatsResult<PredictionsResult> {
 
     let (count_30d, dur_30d): (i64, i64) = match db {
         Database::Sqlite(pool) => {
-            let row = sqlx::query(&sql)
+            let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
                 .bind(format_utc(since))
                 .fetch_one(pool)
                 .await
@@ -113,7 +83,7 @@ pub async fn get_predictions(db: &Database) -> StatsResult<PredictionsResult> {
             (row.try_get(0).unwrap_or(0), row.try_get(1).unwrap_or(0))
         }
         Database::Postgres(pool) => {
-            let row = sqlx::query(&sql)
+            let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
                 .bind(since)
                 .fetch_one(pool)
                 .await
@@ -135,21 +105,30 @@ pub async fn get_predictions(db: &Database) -> StatsResult<PredictionsResult> {
     })
 }
 
-/// Identifies available media items missing resolutions, durations, or genres.
+/// Identifies available media items missing resolutions, durations, or genres
+/// in a single conditional-aggregate pass over `"Media"`.
 pub async fn get_metadata_audit(db: &Database) -> StatsResult<MetadataAuditResult> {
-    let driver = db.driver();
-    let res_sql = r#"SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1 AND LOWER("type") IN ('movie','episode','video','musicvideo','trailer') AND ("resolution" IS NULL OR TRIM("resolution")='' OR LOWER(TRIM("resolution")) IN ('unknown','undefined','n/a'))"#;
-    let dur_sql = r#"SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1 AND ("durationMs" IS NULL OR "durationMs" <= 0)"#;
-    let genres_sql = format!(
-        r#"SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1 AND {} IN ('[]','{{}}')"#,
-        list_text(driver, r#""genres""#)
+    let genres_expr = list_text(db.driver(), r#""genres""#);
+    let sql = format!(
+        r#"SELECT
+            COUNT(*),
+            CAST(COALESCE(SUM(CASE WHEN LOWER("type") IN ('movie','episode','video','musicvideo','trailer') AND ("resolution" IS NULL OR TRIM("resolution")='' OR LOWER(TRIM("resolution")) IN ('unknown','undefined','n/a')) THEN 1 ELSE 0 END), 0) AS BIGINT),
+            CAST(COALESCE(SUM(CASE WHEN ("durationMs" IS NULL OR "durationMs" <= 0) THEN 1 ELSE 0 END), 0) AS BIGINT),
+            CAST(COALESCE(SUM(CASE WHEN {genres_expr} IN ('[]','{{}}') THEN 1 ELSE 0 END), 0) AS BIGINT)
+        FROM "Media" WHERE "isAvailable"=1"#
     );
-    let total_sql = r#"SELECT COUNT(*) FROM "Media" WHERE "isAvailable"=1"#;
 
-    let missing_resolution = query_count(db, res_sql).await?;
-    let missing_duration = query_count(db, dur_sql).await?;
-    let missing_genres = query_count(db, &genres_sql).await?;
-    let total_media = query_count(db, total_sql).await?;
+    let (total_media, missing_resolution, missing_duration, missing_genres): (i64, i64, i64, i64) =
+        match db {
+            Database::Sqlite(pool) => sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
+                .fetch_one(pool)
+                .await
+                .map_err(|e| StatsError::sql("query metadata audit", e))?,
+            Database::Postgres(pool) => sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
+                .fetch_one(pool)
+                .await
+                .map_err(|e| StatsError::sql("query metadata audit", e))?,
+        };
 
     Ok(MetadataAuditResult {
         total_media,
@@ -170,19 +149,6 @@ pub fn parse_list(val: &str) -> Vec<String> {
         Vec::new()
     } else {
         trimmed.split(',').map(str::to_owned).collect()
-    }
-}
-
-async fn query_count(db: &Database, sql: &str) -> StatsResult<i64> {
-    match db {
-        Database::Sqlite(pool) => sqlx::query_scalar::<_, i64>(sql)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| StatsError::sql("query metadata audit count", e)),
-        Database::Postgres(pool) => sqlx::query_scalar::<_, i64>(sql)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| StatsError::sql("query metadata audit count", e)),
     }
 }
 

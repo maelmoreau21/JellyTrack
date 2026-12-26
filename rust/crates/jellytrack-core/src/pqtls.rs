@@ -39,13 +39,6 @@ pub const POST_QUANTUM_GROUPS: &[NamedGroup] = &[
     NamedGroup::secp384r1MLKEM1024,
 ];
 
-/// Classical TLS 1.3 key exchange groups permitted only when `PQ_STRICT=false`.
-pub const CLASSICAL_GROUPS: &[NamedGroup] = &[
-    NamedGroup::X25519,
-    NamedGroup::secp256r1,
-    NamedGroup::secp384r1,
-];
-
 /// Reports whether classical-only TLS key exchange is refused (`PQ_STRICT`).
 ///
 /// Strict mode is enabled by default; setting `PQ_STRICT` to `false`, `0`, `no`,

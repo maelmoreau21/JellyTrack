@@ -5,8 +5,6 @@
 //! whitelists image MIME types, caps response size at 16 MiB, and falls back to
 //! safe SVG placeholders (or 404 when `?fallback=none`).
 
-use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Extension;
@@ -14,16 +12,13 @@ use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use jellytrack_auth::{Principal, jellyfin_id_forms, resolve_account};
-use jellytrack_core::security::{
-    require_tls_upstream, validate_safe_server_url, validate_upstream_target,
-};
+use jellytrack_auth::{Principal, resolve_account, same_jellyfin_id};
 use jellytrack_db::{Database, bind_query};
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::redirect::Policy;
+use jellytrack_jellyfin::http::{read_bounded_body, upstream_client};
 use url::Url;
 
 use crate::library_access::library_access_clause;
+use crate::multiserver::server_endpoint;
 use crate::responses::{first_non_empty, query_map};
 use crate::routes::media_streams::sql_rows::{SqlArg, query_scalar_i64};
 use crate::state::AppState;
@@ -47,66 +42,6 @@ const FALLBACK_AVATAR_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" wi
   <circle cx="64" cy="50" r="22" fill="#3a3f52"/>
   <path d="M34 104c0-16.569 13.431-30 30-30s30 13.431 30 30" fill="#3a3f52"/>
 </svg>"##;
-
-#[derive(Debug, Clone)]
-struct SafeUpstreamResolver {
-    plaintext: bool,
-}
-
-impl Resolve for SafeUpstreamResolver {
-    fn resolve(&self, name: Name) -> Resolving {
-        let host = name.as_str().to_owned();
-        let plaintext = self.plaintext;
-        Box::pin(async move {
-            let addrs: Vec<SocketAddr> =
-                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-            let ips: Vec<IpAddr> = addrs.iter().map(SocketAddr::ip).collect();
-            validate_upstream_target(&host, &ips, plaintext, require_tls_upstream())
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?;
-            let iter: Addrs = Box::new(addrs.into_iter());
-            Ok(iter)
-        })
-    }
-}
-
-/// Builds a bounded, no-redirect, no-proxy, SSRF-hardened `reqwest::Client` for `url`.
-pub(super) fn build_safe_http_client(url: &Url, timeout: Duration) -> Result<reqwest::Client, ()> {
-    let plaintext = url.scheme() == "http";
-    if let Some(host) = url.host_str() {
-        let clean = host
-            .strip_prefix('[')
-            .unwrap_or(host)
-            .strip_suffix(']')
-            .unwrap_or(host);
-        if let Ok(ip) = clean.parse::<IpAddr>()
-            && validate_upstream_target(clean, &[ip], plaintext, require_tls_upstream()).is_err()
-        {
-            return Err(());
-        }
-    }
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .no_proxy()
-        .redirect(Policy::none())
-        .dns_resolver(Arc::new(SafeUpstreamResolver { plaintext }))
-        .build()
-        .map_err(|_| ())
-}
-
-/// Reads an HTTP response body up to `max_bytes`, failing cleanly if exceeded.
-pub(super) async fn read_bounded_bytes(
-    mut resp: reqwest::Response,
-    max_bytes: usize,
-) -> Result<Vec<u8>, ()> {
-    let mut out = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|_| ())? {
-        if out.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(());
-        }
-        out.extend_from_slice(&chunk);
-    }
-    Ok(out)
-}
 
 /// `GET /api/jellyfin/image` (user-protected)
 pub async fn jellyfin_image_proxy(
@@ -173,19 +108,11 @@ pub async fn jellyfin_image_proxy(
     if media_id.is_empty() {
         return fallback();
     }
-    let Ok(mut target_url) = validate_safe_server_url(&srv_url) else {
+    let Some(mut target_url) =
+        server_endpoint(&srv_url, &["Items", &media_id, "Images", image_type])
+    else {
         return fallback();
     };
-    {
-        let Ok(mut segments) = target_url.path_segments_mut() else {
-            return fallback();
-        };
-        segments.pop_if_empty();
-        segments.push("Items");
-        segments.push(&media_id);
-        segments.push("Images");
-        segments.push(image_type);
-    }
     append_image_query_params(
         &mut target_url,
         &query,
@@ -238,7 +165,7 @@ pub async fn jellyfin_user_image_proxy(
             return StatusCode::NOT_FOUND.into_response();
         };
         if (!server_id.is_empty() && server_id != identity.server_id)
-            || !same_jf_id(&user_id, &identity.jellyfin_user_id)
+            || !same_jellyfin_id(&user_id, &identity.jellyfin_user_id)
         {
             return StatusCode::NOT_FOUND.into_response();
         }
@@ -252,19 +179,10 @@ pub async fn jellyfin_user_image_proxy(
     if user_id.is_empty() {
         return fallback();
     }
-    let Ok(mut target_url) = validate_safe_server_url(&srv_url) else {
+    let Some(mut target_url) = server_endpoint(&srv_url, &["Users", &user_id, "Images", "Primary"])
+    else {
         return fallback();
     };
-    {
-        let Ok(mut segments) = target_url.path_segments_mut() else {
-            return fallback();
-        };
-        segments.pop_if_empty();
-        segments.push("Users");
-        segments.push(&user_id);
-        segments.push("Images");
-        segments.push("Primary");
-    }
     append_image_query_params(
         &mut target_url,
         &query,
@@ -277,8 +195,8 @@ pub async fn jellyfin_user_image_proxy(
 }
 
 async fn proxy_fetch_image(target_url: Url, api_key: Option<&str>) -> Option<Response> {
-    let client = build_safe_http_client(&target_url, PROXY_TIMEOUT).ok()?;
-    let mut req = client.get(target_url);
+    let client = upstream_client(&target_url).ok()?;
+    let mut req = client.get(target_url).timeout(PROXY_TIMEOUT);
     if let Some(key) = api_key.filter(|k| !k.is_empty()) {
         req = req.header("X-Emby-Token", key);
     }
@@ -301,7 +219,7 @@ async fn proxy_fetch_image(target_url: Url, api_key: Option<&str>) -> Option<Res
         _ => return None,
     };
 
-    let bytes = read_bounded_bytes(resp, MAX_PROXY_IMAGE_BYTES).await.ok()?;
+    let bytes = read_bounded_body(resp, MAX_PROXY_IMAGE_BYTES).await.ok()?;
     let mut out = (StatusCode::OK, bytes).into_response();
     out.headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static(canonical_ct));
@@ -319,14 +237,14 @@ async fn resolve_image_server(db: &Database, id: &str) -> Option<(String, Option
             db.driver(),
         );
         let row: Option<(String, Option<String>)> = match db {
-            Database::Sqlite(pool) => sqlx::query_as(&sql)
+            Database::Sqlite(pool) => sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
                 .bind(id)
                 .bind(id)
                 .fetch_optional(pool)
                 .await
                 .ok()
                 .flatten(),
-            Database::Postgres(pool) => sqlx::query_as(&sql)
+            Database::Postgres(pool) => sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
                 .bind(id)
                 .bind(id)
                 .fetch_optional(pool)
@@ -399,12 +317,4 @@ fn serve_fallback_svg(svg: &'static str) -> Response {
         HeaderValue::from_static("public, max-age=3600"),
     );
     resp
-}
-
-fn same_jf_id(left: &str, right: &str) -> bool {
-    let left_forms = jellyfin_id_forms(left);
-    let right_forms = jellyfin_id_forms(right);
-    left_forms
-        .iter()
-        .any(|a| !a.is_empty() && right_forms.iter().any(|b| a == b))
 }

@@ -6,9 +6,7 @@
 //! Mirrors Go's `internal/users/users_test.go`.
 
 use chrono::Utc;
-use jellytrack_auth::{
-    UserError, delete_user, detect_duplicates, find_user_by_id, list_users, merge_users,
-};
+use jellytrack_auth::{UserError, delete_user, detect_duplicates, list_users, merge_users};
 use jellytrack_db::{TestDatabase, format_utc};
 
 #[tokio::test]
@@ -66,14 +64,7 @@ async fn user_duplicate_detection_and_atomic_merge() {
     let srv1_only = list_users(tdb.db(), Some("srv1"), true).await.unwrap();
     assert_eq!(srv1_only.len(), 1);
     assert_eq!(srv1_only[0].id, "u1");
-    assert_eq!(
-        find_user_by_id(tdb.db(), "u2")
-            .await
-            .unwrap()
-            .unwrap()
-            .server_name,
-        "Server B"
-    );
+    assert_eq!(srv1_only[0].server_name, "Server A");
 
     // Cross-server same usernames are not duplicates
     let dups = detect_duplicates(tdb.db()).await.unwrap();
@@ -115,7 +106,9 @@ async fn user_duplicate_detection_and_atomic_merge() {
     assert_eq!(res.daily_stats_updated, 1);
 
     // u1 deleted
-    assert!(find_user_by_id(tdb.db(), "u1").await.unwrap().is_none());
+    let left = list_users(tdb.db(), None, false).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, "u2");
 
     // PlaybackHistory reassigned to u2
     let hist_owner: String =

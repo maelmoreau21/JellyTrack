@@ -3,6 +3,7 @@
 //! Mirrors Go's `internal/auth/identity.go`, `stableUserID`, and `upsertUser`.
 
 use chrono::{DateTime, Utc};
+pub use jellytrack_core::identity::{jellyfin_id_forms, same_jellyfin_id};
 use jellytrack_core::security::encode_hex;
 use jellytrack_db::{Database, format_utc};
 use serde::{Deserialize, Serialize};
@@ -27,65 +28,16 @@ pub struct AccountIdentity {
     pub server_name: String,
 }
 
-/// Recognizes UUID-only compact/dashed aliases.
-///
-/// Other IDs remain opaque and case-sensitive; arbitrary punctuation is never stripped.
-/// Matches Go's `JellyfinIDForms`.
-pub fn jellyfin_id_forms(value: &str) -> Vec<String> {
-    let bytes = value.as_bytes();
-    let compact: String = if bytes.len() == 36
-        && bytes[8] == b'-'
-        && bytes[13] == b'-'
-        && bytes[18] == b'-'
-        && bytes[23] == b'-'
-    {
-        let mut s = String::with_capacity(32);
-        s.push_str(&value[..8]);
-        s.push_str(&value[9..13]);
-        s.push_str(&value[14..18]);
-        s.push_str(&value[19..23]);
-        s.push_str(&value[24..]);
-        s
-    } else {
-        value.to_owned()
-    };
-
-    if compact.len() != 32 || !compact.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return vec![value.to_owned()];
-    }
-
-    let lower = compact.to_ascii_lowercase();
-    let dashed = format!(
-        "{}-{}-{}-{}-{}",
-        &lower[..8],
-        &lower[8..12],
-        &lower[12..16],
-        &lower[16..20],
-        &lower[20..]
-    );
-    vec![lower, dashed]
-}
-
-/// Compares two Jellyfin user IDs using canonical UUID normalization when applicable,
-/// and exact case-sensitive comparison for opaque IDs.
-pub fn same_jellyfin_id(a: &str, b: &str) -> bool {
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    let forms_a = jellyfin_id_forms(a);
-    let forms_b = jellyfin_id_forms(b);
-    forms_a[0] == forms_b[0]
+/// Compares names ignoring case for every alphabet, like Go's `strings.EqualFold`.
+pub(crate) fn eq_fold(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
 }
 
 impl AccountIdentity {
     /// Returns `true` if `alias` identifies this account (`"me"`, `"@me"`, internal ID,
     /// case-insensitive username, or matching Jellyfin user ID form).
     pub fn matches(&self, alias: &str) -> bool {
-        if alias == "me"
-            || alias == "@me"
-            || alias == self.id
-            || alias.eq_ignore_ascii_case(&self.username)
-        {
+        if alias == "me" || alias == "@me" || alias == self.id || eq_fold(alias, &self.username) {
             return true;
         }
         let left_forms = jellyfin_id_forms(alias);
@@ -161,14 +113,14 @@ pub async fn resolve_account(
 
     let rows: Vec<(String, String, String, String, String)> = match db {
         Database::Sqlite(pool) => {
-            let mut q = sqlx::query_as(&sql);
+            let mut q = sqlx::query_as(sqlx::AssertSqlSafe(&*sql));
             for arg in &args {
                 q = q.bind(arg);
             }
             q.fetch_all(pool).await?
         }
         Database::Postgres(pool) => {
-            let mut q = sqlx::query_as(&sql);
+            let mut q = sqlx::query_as(sqlx::AssertSqlSafe(&*sql));
             for arg in &args {
                 q = q.bind(arg);
             }
@@ -213,7 +165,7 @@ pub async fn upsert_user(
         );
         let matches: Vec<(String, String)> = match db {
             Database::Sqlite(pool) => {
-                sqlx::query_as(&lookup_sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(&*lookup_sql))
                     .bind(server_id)
                     .bind(&forms[0])
                     .bind(&forms[1])
@@ -221,7 +173,7 @@ pub async fn upsert_user(
                     .await?
             }
             Database::Postgres(pool) => {
-                sqlx::query_as(&lookup_sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(&*lookup_sql))
                     .bind(server_id)
                     .bind(&forms[0])
                     .bind(&forms[1])
@@ -252,7 +204,7 @@ ON CONFLICT("jellyfinUserId", "serverId") DO UPDATE SET
 
     match db {
         Database::Sqlite(pool) => {
-            sqlx::query(&upsert_sql)
+            sqlx::query(sqlx::AssertSqlSafe(&*upsert_sql))
                 .bind(&target_id)
                 .bind(server_id)
                 .bind(&target_jf_id)
@@ -262,7 +214,7 @@ ON CONFLICT("jellyfinUserId", "serverId") DO UPDATE SET
                 .await?;
         }
         Database::Postgres(pool) => {
-            sqlx::query(&upsert_sql)
+            sqlx::query(sqlx::AssertSqlSafe(&*upsert_sql))
                 .bind(&target_id)
                 .bind(server_id)
                 .bind(&target_jf_id)

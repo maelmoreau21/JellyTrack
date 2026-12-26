@@ -2,12 +2,14 @@
 
 pub mod cli;
 pub mod scheduler;
+pub mod server;
 pub mod tls;
 
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use jellytrack_backup::{decrypt_backup_bytes, reencrypt_backup_bytes};
@@ -16,15 +18,13 @@ use jellytrack_core::logging::init_json_logging;
 use jellytrack_core::pqtls;
 use jellytrack_db::{Database, IMPORT_TABLES, import_postgres};
 use jellytrack_web::state::AppState;
+use rustls::crypto::CryptoProvider;
 use thiserror::Error;
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
 use crate::cli::{Cli, Command};
 use crate::scheduler::{Scheduler, SchedulerConfig};
-
-/// Default HTTP listen port matching Go's `internal/config`.
-pub const DEFAULT_PORT: u16 = 3000;
 
 /// Timeout used for loopback self-checks in `healthcheck`.
 const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -74,34 +74,6 @@ pub enum CliError {
 /// Loads `.env.local` and `.env` if present without overriding existing process env vars.
 pub fn load_dotenv() {
     core_load_dotenv();
-}
-
-/// Resolves the listening port from `JELLYTRACK_PORT`, `PORT`, or [`DEFAULT_PORT`].
-pub fn resolve_port() -> Result<u16, CliError> {
-    parse_port_from(
-        std::env::var("JELLYTRACK_PORT").ok().as_deref(),
-        std::env::var("PORT").ok().as_deref(),
-    )
-}
-
-/// Parses and validates a port value from candidate environment values.
-pub fn parse_port_from(jellytrack_port: Option<&str>, port: Option<&str>) -> Result<u16, CliError> {
-    let raw = [jellytrack_port, port]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|value| !value.is_empty());
-
-    let Some(raw_port) = raw else {
-        return Ok(DEFAULT_PORT);
-    };
-
-    match raw_port.parse::<u16>() {
-        Ok(value) if value >= 1 => Ok(value),
-        _ => Err(CliError::Config(
-            "PORT must be a number between 1 and 65535".to_owned(),
-        )),
-    }
 }
 
 /// Reads `TLS_CERT_FILE` and `TLS_KEY_FILE`, rejecting half-configured TLS.
@@ -219,6 +191,14 @@ pub async fn run_import_postgres(target: &Path) -> Result<(), CliError> {
 
 /// Executes the parsed CLI command.
 pub async fn run(cli: Cli) -> Result<(), CliError> {
+    // Every outbound HTTPS client (Jellyfin, OIDC, Discord) uses the process-wide
+    // provider, so this is what enforces `PQ_STRICT` on egress.
+    let provider = pqtls::crypto_provider(pqtls::strict());
+    if CryptoProvider::install_default(Arc::unwrap_or_clone(provider)).is_err() {
+        return Err(CliError::Config(
+            "a TLS provider is already installed".to_owned(),
+        ));
+    }
     match cli.resolved_command() {
         Command::Serve => run_serve().await,
         Command::Healthcheck => run_healthcheck().await,
@@ -234,6 +214,9 @@ async fn run_serve() -> Result<(), CliError> {
 
     let tls_files = tls_files_from_env()?;
     let pq_strict = pqtls::strict();
+    let acceptor = tls_files
+        .map(|(cert, key)| tls::build_tls_acceptor(Path::new(&cert), Path::new(&key), pq_strict))
+        .transpose()?;
 
     let db = Database::open(&cfg).await?;
     let scheduler = Scheduler::start(&db, SchedulerConfig::default());
@@ -244,7 +227,7 @@ async fn run_serve() -> Result<(), CliError> {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), cfg.port);
     let listener = TcpListener::bind(addr).await?;
 
-    if tls_files.is_none() {
+    if acceptor.is_none() {
         warn!(
             "HTTPS is not enabled: terminate TLS 1.3 with X25519MLKEM768 on the reverse proxy, or set TLS_CERT_FILE and TLS_KEY_FILE"
         );
@@ -258,25 +241,17 @@ async fn run_serve() -> Result<(), CliError> {
     info!(
         address = %addr,
         database_mode = cfg.database_driver.as_str(),
-        https = tls_files.is_some(),
+        https = acceptor.is_some(),
         pq_strict,
         "starting JellyTrack"
     );
 
-    let serve_result = if let Some((cert_file, key_file)) = tls_files {
-        let acceptor =
-            tls::build_tls_acceptor(Path::new(&cert_file), Path::new(&key_file), pq_strict)?;
-        tls::serve_tls_with_shutdown(listener, acceptor, app, shutdown_signal()).await
-    } else {
-        jellytrack_web::serve_router_with_shutdown(listener, app, shutdown_signal())
-            .await
-            .map_err(CliError::from)
-    };
+    server::serve(listener, acceptor, app, shutdown_signal()).await;
 
     scheduler.stop().await;
     db.close().await;
     info!("server stopped");
-    serve_result
+    Ok(())
 }
 
 async fn shutdown_signal() {
@@ -303,9 +278,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use crate::cli::{Cli, Command, DEFAULT_IMPORT_TARGET};
-    use crate::{
-        DEFAULT_PORT, check_health_url, parse_port_from, validate_tls_files, write_exclusive_file,
-    };
+    use crate::{check_health_url, validate_tls_files, write_exclusive_file};
 
     #[test]
     fn cli_defaults_to_serve_when_no_subcommand_given() {
@@ -378,16 +351,6 @@ mod tests {
     }
 
     #[test]
-    fn port_parsing_matches_go_precedence_and_validation() {
-        assert_eq!(parse_port_from(None, None).unwrap(), DEFAULT_PORT);
-        assert_eq!(parse_port_from(Some("8080"), Some("3000")).unwrap(), 8080);
-        assert_eq!(parse_port_from(Some("   "), Some("4000")).unwrap(), 4000);
-        assert!(parse_port_from(Some("0"), None).is_err());
-        assert!(parse_port_from(Some("70000"), None).is_err());
-        assert!(parse_port_from(Some("not-a-port"), None).is_err());
-    }
-
-    #[test]
     fn tls_file_validation_requires_pair_or_neither() {
         assert_eq!(validate_tls_files(None, None).unwrap(), None);
         assert_eq!(
@@ -415,7 +378,9 @@ mod tests {
         let (tx, rx) = oneshot::channel::<()>();
 
         let server_task = tokio::spawn(async move {
-            let _ = jellytrack_web::serve_with_shutdown(listener, async {
+            let app =
+                axum::Router::new().route("/api/health", axum::routing::get(|| async { "ok" }));
+            crate::server::serve(listener, None, app, async {
                 let _ = rx.await;
             })
             .await;

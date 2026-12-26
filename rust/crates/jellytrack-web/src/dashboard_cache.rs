@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -17,7 +18,7 @@ const MAX_CACHE_ENTRIES: usize = 32;
 
 #[derive(Debug, Clone)]
 struct CacheEntry {
-    data: Vec<u8>,
+    data: Bytes,
     expires: Instant,
 }
 
@@ -28,8 +29,8 @@ pub struct DashboardCache {
 }
 
 impl DashboardCache {
-    /// Returns cached payload bytes if present and not expired.
-    pub fn get(&self, key: &str) -> Option<Vec<u8>> {
+    /// Returns the cached payload if present and not expired, without copying it.
+    pub fn get(&self, key: &str) -> Option<Bytes> {
         let guard = self.inner.lock().ok()?;
         let entry = guard.get(key)?;
         if Instant::now() < entry.expires {
@@ -40,7 +41,7 @@ impl DashboardCache {
     }
 
     /// Stores serialized payload bytes for [`DASHBOARD_CACHE_TTL`].
-    pub fn store(&self, key: String, data: Vec<u8>) {
+    pub fn store(&self, key: String, data: Bytes) {
         if let Ok(mut guard) = self.inner.lock() {
             if guard.len() >= MAX_CACHE_ENTRIES {
                 guard.clear();
@@ -64,7 +65,7 @@ impl DashboardCache {
 }
 
 /// Writes pre-serialized dashboard JSON with `Cache-Control: private, no-store`.
-pub fn dashboard_json_response(data: Vec<u8>) -> Response {
+pub fn dashboard_json_response(data: Bytes) -> Response {
     let mut response = (StatusCode::OK, data).into_response();
     response.headers_mut().insert(
         CONTENT_TYPE,

@@ -69,7 +69,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let sql = format!("SELECT * FROM {}", quote_identifier(table));
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .fetch_all(executor)
         .await
         .map_err(|err| BackupError::sqlx(format!("export {table}"), err))?;
@@ -98,7 +98,7 @@ where
         "SELECT row_to_json(t)::text FROM {} t",
         quote_identifier(table)
     );
-    let raw_rows: Vec<String> = sqlx::query_scalar(&sql)
+    let raw_rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(&*sql))
         .fetch_all(executor)
         .await
         .map_err(|err| BackupError::sqlx(format!("export {table}"), err))?;
@@ -137,7 +137,7 @@ pub(crate) async fn restore_snapshot(
 
             for &table in CLEAR_TABLES_ORDER {
                 let clear_sql = format!("DELETE FROM {}", quote_identifier(table));
-                sqlx::query(&clear_sql)
+                sqlx::query(sqlx::AssertSqlSafe(&*clear_sql))
                     .execute(&mut *tx)
                     .await
                     .map_err(|err| BackupError::sqlx(format!("clear table {table}"), err))?;
@@ -147,6 +147,7 @@ pub(crate) async fn restore_snapshot(
                 restore_snapshot_table_sqlite(&mut tx, table, data.get(key)).await?;
             }
 
+            normalize_started_at(&mut tx).await?;
             restore_global_settings_sqlite(&mut tx, settings).await?;
 
             tx.commit()
@@ -161,7 +162,7 @@ pub(crate) async fn restore_snapshot(
 
             for &table in CLEAR_TABLES_ORDER {
                 let clear_sql = format!("DELETE FROM {}", quote_identifier(table));
-                sqlx::query(&clear_sql)
+                sqlx::query(sqlx::AssertSqlSafe(&*clear_sql))
                     .execute(&mut *tx)
                     .await
                     .map_err(|err| BackupError::sqlx(format!("clear table {table}"), err))?;
@@ -182,6 +183,18 @@ pub(crate) async fn restore_snapshot(
     Ok(())
 }
 
+/// Applies SQLite migration 012 to restored rows: an older backup still carries the
+/// `CURRENT_TIMESTAMP` form, which date filters compare wrongly as text.
+pub(crate) async fn normalize_started_at(tx: &mut Transaction<'_, Sqlite>) -> BackupResult<()> {
+    sqlx::query(
+        r#"UPDATE "PlaybackHistory" SET "startedAt" = replace("startedAt", ' ', 'T') || 'Z' WHERE "startedAt" GLOB '????-??-?? ??:??:??'"#,
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(|err| BackupError::sqlx("normalize playback timestamps", err))?;
+    Ok(())
+}
+
 async fn restore_snapshot_table_sqlite(
     tx: &mut Transaction<'_, Sqlite>,
     table: &str,
@@ -194,7 +207,7 @@ async fn restore_snapshot_table_sqlite(
     };
 
     let pragma = format!("PRAGMA table_info({})", quote_identifier(table));
-    let col_rows = sqlx::query(&pragma)
+    let col_rows = sqlx::query(sqlx::AssertSqlSafe(&*pragma))
         .fetch_all(&mut **tx)
         .await
         .map_err(|err| BackupError::sqlx(format!("inspect columns for {table}"), err))?;
@@ -244,7 +257,7 @@ async fn restore_snapshot_table_sqlite(
             cols.join(","),
         );
 
-        let mut query = sqlx::query(&insert_sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(&*insert_sql));
         for (col_name, val) in cols.iter().zip(values) {
             query = bind_sqlite_snapshot_value(query, val, col_name)?;
         }
@@ -259,10 +272,10 @@ async fn restore_snapshot_table_sqlite(
 }
 
 fn bind_sqlite_snapshot_value<'q>(
-    query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
+    query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments>,
     value: &Value,
     column: &str,
-) -> BackupResult<sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>>> {
+) -> BackupResult<sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments>> {
     match value {
         Value::Null => Ok(query.bind(Option::<String>::None)),
         Value::Bool(flag) => Ok(query.bind(i64::from(*flag))),
@@ -368,7 +381,7 @@ async fn restore_snapshot_table_postgres(
             placeholders.join(","),
         );
         let bound_sql = bind_query(&raw_sql, DatabaseDriver::Postgres);
-        let mut query = sqlx::query(&bound_sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(&*bound_sql));
         for (col, val) in selected {
             query = bind_postgres_snapshot_value(query, val, col)?;
         }

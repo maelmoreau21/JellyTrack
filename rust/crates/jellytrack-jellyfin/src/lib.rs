@@ -1,12 +1,13 @@
-//! Jellyfin HTTP API client, media SQL helpers, server identity resolution,
-//! and catalog synchronization.
+//! Jellyfin HTTP API client, server identity resolution,
+//! catalog synchronization, and multi-provider registry adapter.
 
 pub mod catalog_reconcile;
 pub mod client;
 pub mod error;
+pub mod http;
 pub mod identity;
 pub mod item_json;
-pub mod media;
+pub mod provider;
 pub mod sync;
 
 pub use catalog_reconcile::{ProviderIndex, provider_keys};
@@ -16,10 +17,7 @@ pub use client::{
     item_resolution, resolution_label,
 };
 pub use error::{JellyfinError, JellyfinResult};
-pub use identity::{is_legacy_server_alias, same_jellyfin_server_id};
+pub use identity::is_legacy_server_alias;
 pub use item_json::{Item, MediaSource, MediaStream};
-pub use media::{
-    MediaDetailResult, MediaListResult, excluded_libraries_clause, library_name_sql,
-    parent_match_sql,
-};
+pub use provider::{JellyfinProvider, ProviderRegistry};
 pub use sync::{SyncResult, SyncTarget, sync_all_servers, sync_one};

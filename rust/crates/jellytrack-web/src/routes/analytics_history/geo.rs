@@ -55,21 +55,27 @@ pub async fn geo_stats_handler(State(state): State<AppState>, _admin: AdminPrinc
         .unwrap_or_else(|| state.config.geoip_database_path.clone());
     let (resolver, lookup_err) = GeoIpResolver::open_or_empty(&path);
 
-    let sql = r#"SELECT COALESCE("country",''), COALESCE("city",''), COALESCE("ipAddress",''), COUNT(*), COALESCE(CAST(MAX("startedAt") AS TEXT), '') FROM "PlaybackHistory" GROUP BY "country","city","ipAddress""#;
-    let rows: Result<Vec<GeoHistoryRow>, sqlx::Error> = match &state.db {
-        Database::Sqlite(pool) => sqlx::query_as(sql).fetch_all(pool).await,
-        Database::Postgres(pool) => sqlx::query_as(sql).fetch_all(pool).await,
-    };
-    let Ok(rows) = rows else {
+    let (rows_res, live_locations) = tokio::join!(
+        query_geo_history(&state.db),
+        query_live_geo_locations(&state.db, &resolver),
+    );
+    let Ok(rows) = rows_res else {
         return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Erreur de lecture géographique.",
         );
     };
 
-    let live_locations = query_live_geo_locations(&state.db, &resolver).await;
     let payload = build_geo_payload(rows, &resolver, lookup_err.is_none(), &live_locations);
     json_response(StatusCode::OK, &payload)
+}
+
+async fn query_geo_history(db: &Database) -> Result<Vec<GeoHistoryRow>, sqlx::Error> {
+    let sql = r#"SELECT COALESCE("country",''), COALESCE("city",''), COALESCE("ipAddress",''), COUNT(*), COALESCE(CAST(MAX("startedAt") AS TEXT), '') FROM "PlaybackHistory" GROUP BY "country","city","ipAddress""#;
+    match db {
+        Database::Sqlite(pool) => sqlx::query_as(sql).fetch_all(pool).await,
+        Database::Postgres(pool) => sqlx::query_as(sql).fetch_all(pool).await,
+    }
 }
 
 fn build_geo_payload(
@@ -116,9 +122,11 @@ fn build_geo_payload(
     }
     locations.sort_by(|a, b| {
         b.sessions.cmp(&a.sessions).then_with(|| {
-            let left = format!("{}{}{}", a.kind, a.country, a.city);
-            let right = format!("{}{}{}", b.kind, b.country, b.city);
-            left.cmp(&right)
+            (a.kind, a.country.as_str(), a.city.as_str()).cmp(&(
+                b.kind,
+                b.country.as_str(),
+                b.city.as_str(),
+            ))
         })
     });
 

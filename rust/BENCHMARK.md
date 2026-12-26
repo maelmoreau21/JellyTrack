@@ -1,57 +1,95 @@
-# JellyTrack — Go vs Rust Benchmark
+# Go vs Rust benchmark
 
-Fair, side-by-side comparison of the existing Go backend (`cmd/jellytrack`) and the Rust rewrite (`rust/crates/jellytrack-cli`) running against byte-identical seeded SQLite databases on the same machine.
+Measured on 26 December 2026 with both applications built from the same commit
+tree and started on copies of the same SQLite database.
 
-## Environment & Methodology
+- Windows 11, Intel Core i9-9900K. Go 1.27.5 (`-trimpath -ldflags "-s -w"`),
+  Rust 1.100.1 (`--release`, thin LTO, stripped).
+- Database (57 MB): 1 server, 20 users, 20,000 media, 50,000 plays over one year,
+  25,000 telemetry events, 3 live streams.
+- One HTTP client on a kept-alive connection, requests sent one after the other
+  (16 to 200 per route, after 3 warm-up requests). Median and 95th percentile in ms.
 
-- **OS / Architecture**: Windows 11 (`Windows-10-10.0.26200-SP0`), `x86_64` (`AMD64`)
-- **CPU**: Intel Core i9-9900K @ 3.60 GHz (16 logical cores)
-- **Toolchains**:
-  - Go: `go1.27.5 windows/amd64` (`go build ./cmd/jellytrack`, default flags)
-  - Rust: `rustc 1.100.1` (`cargo build --manifest-path rust/Cargo.toml --release -p jellytrack-cli`, default release profile without `strip`/`lto`)
-- **Seeded SQLite dataset** (`5.71 MB` compacted via `PRAGMA wal_checkpoint(TRUNCATE); VACUUM;`):
-  - `1` active `Server`
-  - `20` `User` rows
-  - `500` `Media` items (`20` `Series` + `480` `Movie`/`Episode`/`Audio` items across `Films`, `Séries`, `Musiques`)
-  - `5 000` `PlaybackHistory` rows spanning 90 days (mix of `DirectPlay`, `DirectStream`, `Transcode`)
-  - `2 000` `TelemetryEvent` rows (`pause`, `resume`, `seek`, `audio_change`)
-  - `3` `ActiveStream` rows
-  - `1` admin `AuthSession` cookie and `1` `s1$` scrypt plugin API key minted via Go's `/api/auth/login` and `/api/plugin/api-key` — reused **unchanged** by both Go and Rust, confirming wire-format session & plugin-key interoperability.
-- **Execution protocol**:
-  - Each binary ran individually on a free localhost port against its own fresh copy of the exact same `bench-seed.db`.
-  - **Cold startup**: 3 independent process launches polling `GET /api/health` every 2 ms until `HTTP 200` (includes SQLite open, migration check, and `PRAGMA optimize`).
-  - **Memory**: Measured via Windows `Get-Process` (`WorkingSet64` and `PrivateMemorySize64`) at idle (300 ms post-health) and immediately after completing the full endpoint workload.
-  - **Endpoint latency**: Sequential HTTP/1.1 keep-alive client (`http.client.HTTPConnection`) with warmup requests followed by measured iterations (`100` for `/api/health` and cached `/api/dashboard`, `80` for `/api/history`, `/api/media`, and `POST /api/plugin/events`, `50` for `/api/stats/granular`, `30` for uncached `/api/dashboard?days=N` varying `N` to bypass the 30 s `DashboardCache`). Every request was verified `HTTP 200`/`202`.
+These are single-client numbers from one machine: they compare the two versions,
+they do not predict the load a server can take. PostgreSQL was not measured.
 
-## Footprint & Startup
+## Latency
 
-| Metric | Go (`go1.27.5`) | Rust (`rustc 1.100.1`) | Delta (Rust vs Go) |
-| --- | ---: | ---: | ---: |
-| Binary size (unstripped Windows `.exe`) | 30.63 MB (`32 120 320` B) | 35.23 MB (`36 943 872` B) | +15.0% *(1)* |
-| Cold startup to `/api/health` 200 (median of 3) | 525.4 ms *(528.7 / 507.4 / 525.4)* | 513.1 ms *(513.1 / 508.1 / 530.7)* | -2.3% |
-| Idle RSS — Working Set | 25.86 MB | 12.85 MB | **-50.3%** (~2.0x lower) |
-| Idle Memory — Private Bytes | 62.91 MB | 3.54 MB | **-94.4%** (~17.8x lower) |
-| Post-load RSS — Working Set | 71.84 MB | 23.87 MB | **-66.8%** (~3.0x lower) |
-| Post-load Memory — Private Bytes | 102.58 MB | 12.76 MB | **-87.6%** (~8.0x lower) |
+| Request | Go p50 | Go p95 | Rust p50 | Rust p95 |
+| --- | ---: | ---: | ---: | ---: |
+| `GET /api/health` | 0.20 | 0.27 | 0.19 | 0.20 |
+| `GET /api/dashboard`, cached | 0.39 | 0.65 | 0.27 | 0.35 |
+| `GET /api/dashboard`, not cached | 194.7 | 211.9 | 140.8 | 146.8 |
+| `GET /api/history?limit=50` | 21.1 | 22.7 | 10.8 | 11.2 |
+| `GET /api/media?limit=50` | 142.4 | 152.6 | 96.6 | 106.9 |
+| `GET /api/media/{id}` | 12.2 | 13.5 | 3.1 | 8.3 |
+| `GET /api/users/{id}` | 31.9 | 44.9 | 28.8 | 30.2 |
+| `GET /api/stats/granular?days=30` | 90.5 | 97.3 | 56.5 | 59.0 |
+| `GET /api/streams` | 0.69 | 0.90 | 0.54 | 0.62 |
+| Plugin heartbeat | 0.72 | 0.93 | 0.70 | 0.86 |
+| Plugin playback progress | **1.26** | **1.60** | 1.73 | 3.27 |
 
-*(1) Default `[profile.release]` in `rust/Cargo.toml` does not enable `strip = true` or `lto = true` on Windows MSVC; `Dockerfile.rust` strips the Linux release binary during the container build.*
+Rust is slower on playback progress. The event runs several small queries, and
+`sqlx` hands each one to a separate SQLite thread, where Go calls SQLite directly.
 
-## Endpoint Latency & Throughput
+## Memory, startup and size
 
-| Endpoint | Go Avg | Go p50 | Go p95 | Go req/s | Rust Avg | Rust p50 | Rust p95 | Rust req/s | Speedup (req/s) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `GET /api/health` (100 reqs) | 0.20 ms | 0.19 ms | 0.26 ms | 5 030 | 0.19 ms | 0.19 ms | 0.25 ms | 5 128 | **+1.9%** |
-| `GET /api/dashboard` (cached, 100 reqs) | 0.42 ms | 0.42 ms | 0.54 ms | 2 377 | 0.31 ms | 0.29 ms | 0.38 ms | 3 254 | **+36.9%** |
-| `GET /api/dashboard` (uncached, 30 reqs) | 65.56 ms | 64.83 ms | 82.22 ms | 15.3 | 64.41 ms | 64.20 ms | 75.87 ms | 15.5 | **+1.8%** |
-| `GET /api/history?limit=50` (80 reqs) | 7.86 ms | 7.47 ms | 10.42 ms | 127.3 | 5.31 ms | 5.21 ms | 6.08 ms | 188.3 | **+47.9%** |
-| `GET /api/media?limit=50` (80 reqs) | 12.38 ms | 11.84 ms | 14.99 ms | 80.8 | 6.88 ms | 6.63 ms | 8.49 ms | 145.3 | **+79.9%** |
-| `GET /api/stats/granular?days=30` (50 reqs) | 33.23 ms | 32.83 ms | 37.19 ms | 30.1 | 33.13 ms | 32.02 ms | 38.89 ms | 30.2 | **+0.3%** |
-| `POST /api/plugin/events` (Heartbeat, 80 reqs) | 0.82 ms | 0.80 ms | 1.05 ms | 1 217 | 1.04 ms | 0.98 ms | 1.41 ms | 958 | -21.3% |
+| | Go | Rust |
+| --- | ---: | ---: |
+| Private memory, idle | 62.0 MB | 7.4 MB |
+| Private memory, after the run | 81.5 MB | 26.5 MB |
+| Working set, after the run | 51.0 MB | 36.7 MB |
+| Start to first healthy answer (median of 5) | 296 ms | 206 ms |
+| Binary | 22.6 MB | 32.5 MB |
 
-## Takeaways
+The working set includes pages of the memory-mapped database, which the system can
+reclaim.
 
-1. **Dramatic memory reduction**: Without a GC heap, Rust uses **3.0x less working-set RAM** (23.9 MB vs 71.8 MB) and **8.0x fewer private bytes** (12.8 MB vs 102.6 MB) after serving the full analytics/catalog/plugin workload.
-2. **Strong gains on read-heavy paginated & cached endpoints**: Rust is **+79.9% faster on `/api/media?limit=50`**, **+47.9% faster on `/api/history?limit=50`**, and **+36.9% faster on cached `/api/dashboard`**, with noticeably tighter p95 tail latencies (e.g. `6.08 ms` vs `10.42 ms` on `/api/history`, `8.49 ms` vs `14.99 ms` on `/api/media`).
-3. **SQLite-bound analytics parity**: Heavy multi-query aggregations (`/api/dashboard` uncached, `/api/stats/granular`) spend the vast majority of time inside SQLite query execution, yielding near-identical throughput (~1–2% edge for Rust, -7.7% p95 on uncached dashboard).
-4. **Small SQLite write overhead on Heartbeat**: `POST /api/plugin/events` (`Heartbeat`) averages `1.04 ms` in Rust vs `0.82 ms` in Go (+0.22 ms), reflecting `sqlx-sqlite`'s background worker thread handoff per write query versus Go's in-goroutine `modernc.org/sqlite` call, while still sustaining ~960 heartbeats/sec on a single connection.
-5. **Drop-in database & auth compatibility**: The Rust binary opened the Go-migrated SQLite database directly and accepted Go's signed HMAC-SHA256 admin session cookie and `s1$` scrypt plugin API key without re-authentication or migration changes.
+## Same answers
+
+The 50 read routes used by the interface were called on both versions with this
+database. The remaining differences are empty lists that Go returns as `null`, the
+new `provider` field of a server, and randomly generated identifiers.
+
+## Queries that changed most
+
+`GET /api/media/{id}` took 478 ms in Go and 236 ms in Rust before this version. Each
+of its queries rebuilt the parent/child links of the whole library and aggregated
+the whole history; both versions now follow only the relatives of the requested
+item, through indexes.
+
+## Wave 4 optimization before/after (5.6 MB seeded SQLite)
+
+Measured on the same machine (`Windows 11`, Go `1.27.5` default `go build`, Rust
+`1.100.1` `--release`) against byte-identical copies of a 5.6 MB seeded SQLite
+database (`1` server, `20` users, `500` media, `5,000` plays, `2,000` telemetry
+events, `3` live streams) comparing the initial Rust port (`7ea0096`, pre-LTO /
+unstripped) against the Wave 4 optimized build (`opt-level = 3`, thin LTO,
+`codegen-units = 1`, `strip = "symbols"`, SQLite `cache_size = -64000` /
+`temp_store = MEMORY` / `statement_cache_capacity(256)`, `tokio::join!` /
+`try_join!` query parallelization, zero-copy `Bytes` caches, and batched plugin
+heartbeat writes).
+
+### Binary, startup and memory
+
+| Metric | Go (same run) | Rust before (`7ea0096`) | Rust after (Wave 4) | Delta (before -> after) |
+| --- | ---: | ---: | ---: | ---: |
+| Binary size | 30.33 MB | 35.23 MB | **31.12 MB** | **-11.7%** (-4.11 MB) |
+| Cold startup (median of 3) | 508.7 ms | 513.1 ms | 524.3 ms | +2.2% |
+| Idle RAM (Working Set / Private) | 23.73 / 60.88 MB | 12.85 / 3.54 MB | **16.14 / 7.29 MB** | **8.4x lower** Private vs Go |
+| Post-load RAM (Working Set / Private) | 71.06 / 101.59 MB | 23.87 / 12.76 MB | **26.11 / 15.11 MB** | **6.7x lower** Private vs Go |
+
+*(Rust idle/post-load RAM rose ~2.3–3.7 MB due to SQLite's 64 MiB page cache and
+larger prepared-statement cache, while staying 6.7–8.4x below Go's private memory.)*
+
+### Endpoint latency & throughput
+
+| Endpoint | Go avg (p95, req/s) | Rust before avg (p95, req/s) | Rust after avg (p50 / p95, req/s) | Rust delta |
+| --- | ---: | ---: | ---: | ---: |
+| `GET /api/health` | 0.19 ms (0.26, 5,223/s) | 0.19 ms (5,128/s) | **0.19 ms** (0.18 / 0.20, **5,329/s**) | +3.9% req/s |
+| `GET /api/dashboard` (cached) | 0.52 ms (0.66, 1,920/s) | 0.31 ms (3,254/s) | **0.27 ms** (0.26 / 0.34, **3,699/s**) | **-13.1%** avg (**1.93x** vs Go) |
+| `GET /api/dashboard` (uncached) | 60.34 ms (74.52, 16.6/s) | 64.41 ms (75.87, 15.5/s) | **52.34 ms** (50.42 / 67.59, **19.1/s**) | **-18.7%** avg (**1.15x** vs Go) |
+| `GET /api/history?limit=50` | 9.08 ms (12.59, 110.1/s) | 5.31 ms (6.08, 188.3/s) | **5.18 ms** (4.89 / 7.29, **193.1/s**) | **-2.5%** avg (**1.75x** vs Go) |
+| `GET /api/media?limit=50` | 13.52 ms (18.07, 74.0/s) | 6.88 ms (8.49, 145.3/s) | **8.26 ms** (8.17 / 9.33, **121.0/s**) | **1.64x** vs Go |
+| `GET /api/stats/granular?days=30` | 36.59 ms (45.96, 27.3/s) | 33.13 ms (30.2/s) | **24.89 ms** (24.60 / 30.73, **40.2/s**) | **-24.9%** avg (**1.47x** vs Go) |
+| `POST /api/plugin/events` (Heartbeat) | 0.66 ms (0.76, 1,515/s) | 1.04 ms (958/s) | **0.70 ms** (0.68 / 0.85, **1,431/s**) | **-32.9%** avg (**+49.4%** req/s) |

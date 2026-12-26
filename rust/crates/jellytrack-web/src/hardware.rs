@@ -38,7 +38,6 @@ fn round1(value: f64) -> f64 {
 }
 
 /// Parses the aggregate `cpu` summary line of Linux `/proc/stat`.
-#[cfg_attr(not(test), allow(dead_code))]
 fn parse_cpu_times(stat: &str) -> Option<CpuTimes> {
     let line = stat.lines().next()?;
     let fields: Vec<&str> = line.split_whitespace().collect();

@@ -34,10 +34,12 @@ pub fn get_server_scope<S: BuildHasher>(
         })
         .unwrap_or_default();
 
+    // The frontend writes the cookie with `encodeURIComponent` (`a%2Cb`).
     if raw.is_empty()
         && let Some(cookie_val) = extract_cookie(headers, SERVER_SCOPE_COOKIE)
+        && let Some((decoded, _)) = url::form_urlencoded::parse(cookie_val.as_bytes()).next()
     {
-        cookie_val.trim().clone_into(&mut raw);
+        decoded.trim().clone_into(&mut raw);
     }
 
     if raw.is_empty() || raw.eq_ignore_ascii_case("all") {
@@ -114,4 +116,29 @@ pub fn dashboard_filter<S: BuildHasher>(
             .get("excludeLibs")
             .map_or_default(|s| split_filter_values(s)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+    use axum::http::header::COOKIE;
+
+    use super::*;
+
+    #[test]
+    fn server_scope_cookie_is_percent_decoded() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_static("jellytrack_server_scope=a%2Cb"),
+        );
+        let no_query: HashMap<String, String> = HashMap::new();
+        assert_eq!(get_server_scope(&headers, &no_query), ["a", "b"]);
+
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_static("jellytrack_server_scope=all"),
+        );
+        assert_eq!(get_server_scope(&headers, &no_query), Vec::<String>::new());
+    }
 }

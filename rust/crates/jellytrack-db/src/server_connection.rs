@@ -35,7 +35,7 @@ pub async fn record_server_connection(
 
     match db {
         Database::Sqlite(pool) => {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(&*query))
                 .bind(server_id)
                 .bind(status)
                 .bind(&now)
@@ -46,7 +46,7 @@ pub async fn record_server_connection(
                 .map_err(|err| DbError::operation("record server connection", err))?;
         }
         Database::Postgres(pool) => {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(&*query))
                 .bind(server_id)
                 .bind(status)
                 .bind(&now)

@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::Response;
 use chrono::{Datelike, NaiveDate, SecondsFormat, Timelike};
+use chrono_tz::Tz;
 use jellytrack_auth::AdminPrincipal;
 use jellytrack_db::{Database, parse_time};
 use jellytrack_stats::filter::{
@@ -14,11 +15,15 @@ use jellytrack_stats::filter::{
 use jellytrack_stats::zapping_clause;
 use serde::Serialize;
 use serde_json::json;
-use sqlx::Row;
+use sqlx::FromRow;
+use tokio_stream::StreamExt as _;
 
 use crate::filters::dashboard_filter;
 use crate::responses::{excluded_libraries_clause, json_error, json_response, query_map};
 use crate::state::AppState;
+
+/// Most sessions listed for one heatmap cell or day.
+const MAX_DETAIL_SESSIONS: usize = 100;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,66 +76,39 @@ pub async fn heatmap_detail_handler(
 
     let day_param = query.get("day").map_or("", String::as_str);
     let hour_param = query.get("hour").map_or("", String::as_str);
-    let (target_day, target_hour) = if !day_param.is_empty() || !hour_param.is_empty() {
-        let parsed_day = day_param.parse::<i32>();
-        let parsed_hour = hour_param.parse::<i32>();
-        match (parsed_day, parsed_hour) {
-            (Ok(d), Ok(h)) if (0..=6).contains(&d) && (0..=23).contains(&h) => (Some(d), Some(h)),
+    let target = if !day_param.is_empty() || !hour_param.is_empty() {
+        match (day_param.parse::<usize>(), hour_param.parse::<usize>()) {
+            (Ok(day), Ok(hour)) if day <= 6 && hour <= 23 => Some((day, hour)),
             _ => return json_error(StatusCode::BAD_REQUEST, "Invalid day/hour"),
         }
     } else {
-        (None, None)
+        None
     };
 
-    let Ok(rows) = fetch_heatmap_rows(&state.db, &clauses, &params).await else {
+    let mut scan = HeatmapScan {
+        tz: configured_timezone(),
+        whole_day: !date.is_empty(),
+        target,
+        sessions: Vec::new(),
+        counts: [[0; 24]; 7],
+    };
+    let scanned = scan_heatmap_rows(&state.db, &clauses, &params, &mut scan).await;
+    if scanned.is_err() {
         return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Impossible de charger la carte thermique.",
         );
-    };
-
-    let tz = configured_timezone();
-    let mut sessions = Vec::new();
-    let mut counts = [[0_i64; 24]; 7];
-
-    for (started, duration, method, client, user, title, kind) in rows {
-        let Ok(parsed_utc) = parse_time(&started) else {
-            continue;
-        };
-        let local = parsed_utc.with_timezone(&tz);
-        let dow = local.weekday().num_days_from_sunday() as usize;
-        let hr = local.hour() as usize;
-        if dow < 7 && hr < 24 {
-            counts[dow][hr] += 1;
-        }
-
-        let dow_i32 = i32::try_from(dow).unwrap_or(-1);
-        let hr_i32 = i32::try_from(hr).unwrap_or(-1);
-        if !date.is_empty() || (target_day == Some(dow_i32) && target_hour == Some(hr_i32)) {
-            sessions.push(HeatmapSessionRow {
-                username: user.unwrap_or_default(),
-                media_title: title.unwrap_or_default(),
-                media_type: kind.unwrap_or_default(),
-                duration_min: duration / 60,
-                play_method: method.unwrap_or_default(),
-                client_name: client.unwrap_or_default(),
-                started_at: parsed_utc.to_rfc3339_opts(SecondsFormat::Secs, true),
-            });
-            if sessions.len() >= 100 {
-                break;
-            }
-        }
     }
 
-    if !date.is_empty() || target_day.is_some() {
+    if scan.whole_day || scan.target.is_some() {
         return json_response(
             StatusCode::OK,
-            &json!({ "sessions": sessions, "date": date }),
+            &json!({ "sessions": scan.sessions, "date": date }),
         );
     }
 
     let mut heatmap = Vec::new();
-    for (d, row) in counts.iter().enumerate() {
+    for (d, row) in scan.counts.iter().enumerate() {
         for (h, &count) in row.iter().enumerate() {
             if count > 0 {
                 heatmap.push(HeatmapCellSummary {
@@ -145,6 +123,44 @@ pub async fn heatmap_detail_handler(
     json_response(StatusCode::OK, &json!({ "heatmap": heatmap }))
 }
 
+/// Accumulates either the hourly totals or the sessions of one cell or day.
+struct HeatmapScan {
+    tz: Tz,
+    whole_day: bool,
+    target: Option<(usize, usize)>,
+    sessions: Vec<HeatmapSessionRow>,
+    counts: [[i64; 24]; 7],
+}
+
+impl HeatmapScan {
+    fn is_full(&self) -> bool {
+        self.sessions.len() >= MAX_DETAIL_SESSIONS
+    }
+
+    fn push(&mut self, row: RawHeatmapRow) {
+        let (started, duration, method, client, user, title, kind) = row;
+        let Ok(started) = parse_time(&started) else {
+            return;
+        };
+        let local = started.with_timezone(&self.tz);
+        let day = local.weekday().num_days_from_sunday() as usize;
+        let hour = local.hour() as usize;
+        self.counts[day][hour] += 1;
+
+        if self.whole_day || self.target == Some((day, hour)) {
+            self.sessions.push(HeatmapSessionRow {
+                username: user.unwrap_or_default(),
+                media_title: title.unwrap_or_default(),
+                media_type: kind.unwrap_or_default(),
+                duration_min: duration / 60,
+                play_method: method.unwrap_or_default(),
+                client_name: client.unwrap_or_default(),
+                started_at: started.to_rfc3339_opts(SecondsFormat::Secs, true),
+            });
+        }
+    }
+}
+
 type RawHeatmapRow = (
     String,
     i64,
@@ -155,11 +171,13 @@ type RawHeatmapRow = (
     Option<String>,
 );
 
-async fn fetch_heatmap_rows(
+/// Streams the matching playbacks into `scan`, stopping as soon as it is full.
+async fn scan_heatmap_rows(
     db: &Database,
     clauses: &[String],
     params: &[SqlParam],
-) -> Result<Vec<RawHeatmapRow>, sqlx::Error> {
+    scan: &mut HeatmapScan,
+) -> Result<(), sqlx::Error> {
     let raw_sql = format!(
         r#"SELECT CAST(p."startedAt" AS TEXT), CAST(p."durationWatched" AS BIGINT), p."playMethod", p."clientName", u."username", m."title", m."type" FROM "PlaybackHistory" p LEFT JOIN "User" u ON u."id"=p."userId" LEFT JOIN "Media" m ON m."id"=p."mediaId" WHERE {} ORDER BY p."startedAt" DESC"#,
         clauses.join(" AND ")
@@ -168,40 +186,23 @@ async fn fetch_heatmap_rows(
 
     match db {
         Database::Sqlite(pool) => {
-            let rows = bind_sqlite_query(sqlx::query(&sql), params)
-                .fetch_all(pool)
-                .await?;
-            rows.into_iter()
-                .map(|r| {
-                    Ok((
-                        r.try_get(0)?,
-                        r.try_get(1)?,
-                        r.try_get(2)?,
-                        r.try_get(3)?,
-                        r.try_get(4)?,
-                        r.try_get(5)?,
-                        r.try_get(6)?,
-                    ))
-                })
-                .collect()
+            let mut rows =
+                bind_sqlite_query(sqlx::query(sqlx::AssertSqlSafe(&*sql)), params).fetch(pool);
+            while !scan.is_full()
+                && let Some(row) = rows.next().await
+            {
+                scan.push(FromRow::from_row(&row?)?);
+            }
         }
         Database::Postgres(pool) => {
-            let rows = bind_postgres_query(sqlx::query(&sql), params)
-                .fetch_all(pool)
-                .await?;
-            rows.into_iter()
-                .map(|r| {
-                    Ok((
-                        r.try_get(0)?,
-                        r.try_get(1)?,
-                        r.try_get(2)?,
-                        r.try_get(3)?,
-                        r.try_get(4)?,
-                        r.try_get(5)?,
-                        r.try_get(6)?,
-                    ))
-                })
-                .collect()
+            let mut rows =
+                bind_postgres_query(sqlx::query(sqlx::AssertSqlSafe(&*sql)), params).fetch(pool);
+            while !scan.is_full()
+                && let Some(row) = rows.next().await
+            {
+                scan.push(FromRow::from_row(&row?)?);
+            }
         }
     }
+    Ok(())
 }

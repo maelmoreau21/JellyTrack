@@ -147,11 +147,6 @@ impl Resolver {
         })
     }
 
-    /// Returns `true` if a MaxMind `.mmdb` database is currently loaded.
-    pub fn is_loaded(&self) -> bool {
-        self.reader.is_some()
-    }
-
     /// Combines already-recorded country/city strings with fallback IP resolution,
     /// mirroring Go's `Resolver.Recorded`.
     pub fn recorded(&self, country: &str, city: &str, address: &str) -> GeoLocation {
@@ -201,7 +196,10 @@ impl Resolver {
             return GeoLocation::missing();
         };
 
-        let Ok(record) = reader.lookup::<GeoRecord>(ip) else {
+        let Ok(Some(record)) = reader
+            .lookup(ip)
+            .and_then(|found| found.decode::<GeoRecord>())
+        else {
             return GeoLocation::missing();
         };
 
@@ -351,7 +349,6 @@ mod tests {
     fn open_or_empty_handles_missing_file_gracefully() {
         let (resolver, err) = Resolver::open_or_empty("/nonexistent/path/GeoLite2-Country.mmdb");
         assert!(err.is_some());
-        assert!(!resolver.is_loaded());
         assert_eq!(resolver.lookup("192.168.0.1"), GeoLocation::local());
     }
 
@@ -363,7 +360,6 @@ mod tests {
         let tmp = tempfile::NamedTempFile::new().unwrap();
         let (resolver, err) = Resolver::open_or_empty(tmp.path());
         assert!(err.is_some());
-        assert!(!resolver.is_loaded());
         assert_eq!(resolver.lookup("10.0.0.5"), GeoLocation::local());
         assert_eq!(resolver.lookup("8.8.8.8"), GeoLocation::missing());
     }

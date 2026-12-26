@@ -105,7 +105,10 @@ pub async fn compress_api_middleware(req: Request, next: Next) -> Response {
         return Response::from_parts(parts, Body::empty());
     };
 
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    let mut encoder = GzEncoder::new(
+        Vec::with_capacity((raw_bytes.len() / 2).max(64)),
+        Compression::fast(),
+    );
     if encoder.write_all(&raw_bytes).is_err() {
         return Response::from_parts(parts, Body::from(raw_bytes));
     }

@@ -23,35 +23,39 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 #[derive(Debug, Default)]
 pub struct KeyCache {
     entries: Mutex<HashMap<[u8; 32], Instant>>,
+    /// Held during a scrypt check: at most one runs at a time, as in Go, so a flood
+    /// of wrong keys cannot take every CPU core.
+    verifying: tokio::sync::Mutex<()>,
 }
 
 impl KeyCache {
     /// Creates an empty key cache.
     pub fn new() -> Self {
-        Self {
-            entries: Mutex::new(HashMap::new()),
-        }
+        Self::default()
     }
 
     /// Verifies `token` against `stored` scrypt hash using `peppers`, caching
-    /// successful verifications for 60 seconds.
-    pub fn verify_repeated_hash(&self, token: &str, stored: &str, peppers: &[String]) -> bool {
+    /// successful verifications for 60 seconds. The scrypt work runs on a blocking
+    /// thread, off the async workers that serve every other request.
+    pub async fn verify_repeated_hash(
+        &self,
+        token: &str,
+        stored: &str,
+        peppers: &[String],
+    ) -> bool {
         let digest = cache_key(stored, token);
-        let now = Instant::now();
-
-        {
-            let guard = self
-                .entries
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(&until) = guard.get(&digest)
-                && now < until
-            {
-                return true;
-            }
+        if self.is_cached(&digest) {
+            return true;
         }
-
-        if !verify_hash(token, stored, peppers) {
+        let _turn = self.verifying.lock().await;
+        // The previous holder may have just verified this same key.
+        if self.is_cached(&digest) {
+            return true;
+        }
+        let (token, stored, peppers) = (token.to_owned(), stored.to_owned(), peppers.to_vec());
+        let verified =
+            tokio::task::spawn_blocking(move || verify_hash(&token, &stored, &peppers)).await;
+        if !matches!(verified, Ok(true)) {
             return false;
         }
 
@@ -68,6 +72,14 @@ impl KeyCache {
         }
         guard.insert(digest, now + CACHE_TTL);
         true
+    }
+
+    fn is_cached(&self, digest: &[u8; 32]) -> bool {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(digest)
+            .is_some_and(|until| Instant::now() < *until)
     }
 
     /// Clears all cached entries.
@@ -99,4 +111,26 @@ fn cache_key(stored: &str, token: &str) -> [u8; 32] {
     hasher.update([0u8]);
     hasher.update(token.as_bytes());
     hasher.finalize().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::hash_plugin_key;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn wrong_keys_do_not_block_other_requests() {
+        let cache = KeyCache::new();
+        let stored = hash_plugin_key("jt_right", "").unwrap();
+        let verification = cache.verify_repeated_hash("jt_wrong", &stored, &[]);
+        tokio::pin!(verification);
+        // With a single async thread, an inline scrypt would finish in the first poll.
+        tokio::select! {
+            biased;
+            _ = &mut verification => panic!("the hash was computed on the async thread"),
+            () = tokio::task::yield_now() => {}
+        }
+        assert!(!verification.await);
+        assert!(cache.is_empty());
+    }
 }

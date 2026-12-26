@@ -19,8 +19,7 @@ use jellytrack_plugin::keys::{hash_plugin_key, scoped_key};
 use jellytrack_plugin::legacy_server_identity::verify_legacy_server;
 use jellytrack_plugin::notifications::{NotificationTransport, WebhookDelivery};
 use jellytrack_plugin::settings::{
-    GlobalSettingsUpdate, get_global_settings, rotate_global_plugin_key_with_pepper,
-    update_global_settings,
+    EventSettings, read_event_settings, rotate_global_plugin_key_with_pepper,
 };
 use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
@@ -146,7 +145,7 @@ async fn send_raw(handler: &PluginHandler, key: &str, raw_body: &str) -> PluginR
 }
 
 async fn query_i64(db: &TestDatabase, sql: &str) -> i64 {
-    sqlx::query_scalar(sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_one(db.as_sqlite().unwrap())
         .await
         .unwrap()
@@ -900,16 +899,10 @@ async fn playback_notifications_conditions_new_ip_capacity_and_fps_preservation(
     let (db, handler, transport, _) = test_env().await;
 
     // Configure TRANSCODE_ONLY with capacity=1
-    update_global_settings(
-        db.db(),
-        &GlobalSettingsUpdate {
-            discord_alerts_enabled: Some(true),
-            discord_webhook_url: Some("https://discord.com/api/webhooks/1/test".to_owned()),
-            discord_alert_condition: Some("TRANSCODE_ONLY".to_owned()),
-            max_concurrent_transcodes: Some(1),
-            ..Default::default()
-        },
+    sqlx::query(
+        r#"UPDATE "GlobalSettings" SET "discordAlertsEnabled"=1,"discordWebhookUrl"='https://discord.com/api/webhooks/1/test',"discordAlertCondition"='TRANSCODE_ONLY',"maxConcurrentTranscodes"=1"#,
     )
+    .execute(db.as_sqlite().unwrap())
     .await
     .unwrap();
 
@@ -984,7 +977,7 @@ async fn playback_notifications_conditions_new_ip_capacity_and_fps_preservation(
 }
 
 #[tokio::test]
-async fn session_resume_concurrency_and_media_switch() {
+async fn session_resume_and_concurrency() {
     // 1. Concurrent PlaybackStarts keep single PlaybackHistory row.
     {
         let (db, handler, _, _) = test_env().await;
@@ -1013,9 +1006,16 @@ async fn session_resume_concurrency_and_media_switch() {
             let sid = server_id.clone();
             tasks.push(tokio::spawn(async move {
                 let ev = base_event("PlaybackStart");
-                h.dispatch_event("PlaybackStart", ev.as_object().unwrap(), &sid, 3, None)
-                    .await
-                    .unwrap()
+                h.dispatch_event(
+                    "PlaybackStart",
+                    ev.as_object().unwrap(),
+                    &sid,
+                    3,
+                    None,
+                    &EventSettings::default(),
+                )
+                .await
+                .unwrap()
             }));
         }
         for task in tasks {
@@ -1052,45 +1052,45 @@ async fn session_resume_concurrency_and_media_switch() {
         assert_eq!(duration, 42);
         assert!(ended.is_none());
     }
+}
 
-    // 3. Replay (positionTicks=0) and media switch create distinct rows.
-    {
-        let (db, handler, _, _) = test_env().await;
-        let mut start = base_event("PlaybackStart");
-        start["positionTicks"] = json!(60_i64 * 10_000_000_i64);
-        assert_eq!(send(&handler, TEST_KEY, &start).await.status, 200);
-        assert_eq!(
-            send(&handler, TEST_KEY, &base_event("PlaybackStop"))
-                .await
-                .status,
-            200
-        );
+#[tokio::test]
+async fn replay_and_media_switch_create_distinct_rows() {
+    let (db, handler, _, _) = test_env().await;
+    let mut start = base_event("PlaybackStart");
+    start["positionTicks"] = json!(60_i64 * 10_000_000_i64);
+    assert_eq!(send(&handler, TEST_KEY, &start).await.status, 200);
+    assert_eq!(
+        send(&handler, TEST_KEY, &base_event("PlaybackStop"))
+            .await
+            .status,
+        200
+    );
 
-        let mut replay = base_event("PlaybackStart");
-        replay["positionTicks"] = json!(0);
-        assert_eq!(send(&handler, TEST_KEY, &replay).await.status, 200);
-        assert_eq!(
-            query_i64(&db, r#"SELECT COUNT(*) FROM "PlaybackHistory""#).await,
-            2
-        );
+    let mut replay = base_event("PlaybackStart");
+    replay["positionTicks"] = json!(0);
+    assert_eq!(send(&handler, TEST_KEY, &replay).await.status, 200);
+    assert_eq!(
+        query_i64(&db, r#"SELECT COUNT(*) FROM "PlaybackHistory""#).await,
+        2
+    );
 
-        // Media switch closes previous history.
-        let mut next_media = base_event("PlaybackProgress");
-        next_media["media"]["jellyfinMediaId"] = json!("second-media");
-        assert_eq!(send(&handler, TEST_KEY, &next_media).await.status, 200);
-        assert_eq!(
-            query_i64(&db, r#"SELECT COUNT(*) FROM "PlaybackHistory""#).await,
-            3
-        );
-        assert_eq!(
-            query_i64(
-                &db,
-                r#"SELECT COUNT(*) FROM "PlaybackHistory" WHERE "endedAt" IS NULL"#
-            )
-            .await,
-            1
-        );
-    }
+    // Media switch closes previous history.
+    let mut next_media = base_event("PlaybackProgress");
+    next_media["media"]["jellyfinMediaId"] = json!("second-media");
+    assert_eq!(send(&handler, TEST_KEY, &next_media).await.status, 200);
+    assert_eq!(
+        query_i64(&db, r#"SELECT COUNT(*) FROM "PlaybackHistory""#).await,
+        3
+    );
+    assert_eq!(
+        query_i64(
+            &db,
+            r#"SELECT COUNT(*) FROM "PlaybackHistory" WHERE "endedAt" IS NULL"#
+        )
+        .await,
+        1
+    );
 }
 
 #[tokio::test]
@@ -1100,9 +1100,9 @@ async fn rotated_previous_key_works_during_grace_period_and_audits() {
     let new_key = rotate_global_plugin_key_with_pepper(db.db(), TEST_PEPPER)
         .await
         .unwrap();
-    let settings = get_global_settings(db.db()).await.unwrap();
-    assert!(settings.plugin_api_key.is_some());
-    assert!(settings.plugin_previous_api_key.is_some());
+    let keys = read_event_settings(db.db()).await.unwrap().keys;
+    assert!(keys.current.is_some());
+    assert!(keys.previous.is_some());
 
     // New key works.
     assert_eq!(
@@ -1125,4 +1125,49 @@ async fn rotated_previous_key_works_during_grace_period_and_audits() {
     )
     .await;
     assert_eq!(audited, 1);
+}
+
+#[tokio::test]
+async fn steady_state_heartbeats_batch_writes_and_preserve_configured_server() {
+    let (db, handler, _, _) = test_env().await;
+
+    let mut hb = base_event("Heartbeat");
+    hb["server"] = json!({
+        "serverId": "steady-srv",
+        "serverName": "Configured Server",
+        "serverUrl": "https://jf.example.com"
+    });
+    hb["pluginVersion"] = json!("1.5.0");
+    hb["jellyfinVersion"] = json!("10.11.0");
+    hb["serverName"] = json!("Configured Server");
+
+    for _ in 0..3 {
+        let resp = send(&handler, TEST_KEY, &hb).await;
+        assert_eq!(resp.status, 200);
+    }
+
+    let conn_status: String = sqlx::query_scalar(
+        r#"SELECT c."status" FROM "ServerConnectionState" c
+           JOIN "Server" s ON s."id" = c."serverId"
+           WHERE s."jellyfinServerId" = 'steady-srv'"#,
+    )
+    .fetch_one(db.as_sqlite().unwrap())
+    .await
+    .unwrap();
+    assert_eq!(conn_status, "online");
+
+    let health_events = query_i64(
+        &db,
+        r#"SELECT COUNT(*) FROM "SystemHealthEvent" WHERE "kind"='monitor_ping'"#,
+    )
+    .await;
+    assert_eq!(health_events, 3);
+
+    let (last_seen, version): (Option<String>, Option<String>) =
+        sqlx::query_as(r#"SELECT "pluginLastSeen","pluginVersion" FROM "GlobalSettings""#)
+            .fetch_one(db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+    assert!(last_seen.is_some());
+    assert_eq!(version.as_deref(), Some("1.5.0"));
 }

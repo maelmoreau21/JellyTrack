@@ -6,7 +6,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use jellytrack_auth::Principal;
@@ -34,7 +34,6 @@ struct FileNameBody {
 pub async fn backup_export(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
 ) -> Response {
     let Ok(zip_data) = create_zip_backup(&state.db).await else {
         return json_error(
@@ -46,8 +45,6 @@ pub async fn backup_export(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "backup.export",
         None,
         None,
@@ -70,7 +67,6 @@ pub async fn backup_export(
 pub async fn backup_export_full(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
 ) -> Response {
     let Ok(data) = create_encrypted_backup(&state.db).await else {
         return json_error(
@@ -82,8 +78,6 @@ pub async fn backup_export_full(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "backup.export_full",
         None,
         None,
@@ -108,15 +102,13 @@ pub async fn backup_export_full(
 pub async fn backup_import(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if body.len() > MAX_BACKUP_UPLOAD_BYTES {
         return json_error(StatusCode::PAYLOAD_TOO_LARGE, "Fichier trop volumineux.");
     }
 
-    let result = restore_backup_buffer(&state.db, &body, DEFAULT_MAX_BACKUP_IMPORT_BYTES).await;
-    state.clear_library_access_cache();
+    let result = restore_backup_buffer(&state.db, body, DEFAULT_MAX_BACKUP_IMPORT_BYTES).await;
 
     let mode = match result {
         Ok(mode) => mode,
@@ -132,8 +124,6 @@ pub async fn backup_import(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "backup.import",
         None,
         Some(&details),
@@ -165,7 +155,6 @@ pub async fn backup_auto_list() -> Response {
 pub async fn backup_auto_trigger(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
 ) -> Response {
     let Ok(backup_dir) = get_backup_directory() else {
         return json_error(
@@ -190,8 +179,6 @@ pub async fn backup_auto_trigger(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "backup.created",
         Some(&file_name),
         None,
@@ -208,7 +195,6 @@ pub async fn backup_auto_trigger(
 pub async fn backup_auto_download(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
     uri: Uri,
 ) -> Response {
     let query = query_map(&uri);
@@ -232,8 +218,6 @@ pub async fn backup_auto_download(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "backup.download",
         Some(file_name),
         None,
@@ -263,7 +247,6 @@ pub async fn backup_auto_download(
 pub async fn backup_auto_restore(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if body.len() > MAX_SMALL_BODY_BYTES {
@@ -292,8 +275,7 @@ pub async fn backup_auto_restore(
     };
 
     let result =
-        restore_backup_buffer(&state.db, &file_bytes, DEFAULT_MAX_BACKUP_IMPORT_BYTES).await;
-    state.clear_library_access_cache();
+        restore_backup_buffer(&state.db, file_bytes, DEFAULT_MAX_BACKUP_IMPORT_BYTES).await;
 
     let mode = match result {
         Ok(mode) => mode,
@@ -309,8 +291,6 @@ pub async fn backup_auto_restore(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "backup.restore",
         Some(&parsed.file_name),
         Some(&details),
@@ -327,7 +307,6 @@ pub async fn backup_auto_restore(
 pub async fn backup_auto_delete(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if body.len() > MAX_SMALL_BODY_BYTES {
@@ -363,8 +342,6 @@ pub async fn backup_auto_delete(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "backup.delete",
         Some(&parsed.file_name),
         None,

@@ -641,3 +641,81 @@ async fn sync_checks_same_origin_and_webhook_probe_works() {
     let opt_resp = app.clone().oneshot(opt_req).await.unwrap();
     assert_eq!(opt_resp.status(), StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn server_write_routes_validate_optional_provider_kind() {
+    let (_db, app, admin_cookie, _) = test_app().await;
+
+    // Unknown provider string yields 400 Bad Request
+    let (bad_st, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/settings/jellyfin-servers",
+        Some(&admin_cookie),
+        Some(r#"{"name":"X","url":"https://jf.local","apiKey":"k","provider":"kodi"}"#),
+    )
+    .await;
+    assert_eq!(bad_st, StatusCode::BAD_REQUEST);
+
+    // Planned provider (`plex` / `emby`) yields 501 Not Implemented
+    let (plex_st, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/settings/jellyfin-servers",
+        Some(&admin_cookie),
+        Some(r#"{"name":"Plex","url":"https://plex.local","apiKey":"k","provider":"plex"}"#),
+    )
+    .await;
+    assert_eq!(plex_st, StatusCode::NOT_IMPLEMENTED);
+
+    let (emby_patch_st, _) = send_req(
+        &app,
+        Method::PATCH,
+        "/api/settings/jellyfin-servers",
+        Some(&admin_cookie),
+        Some(r#"{"id":"srv-1","provider":"emby"}"#),
+    )
+    .await;
+    assert_eq!(emby_patch_st, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn new_servers_store_and_report_their_provider() {
+    let (db, app, admin_cookie, _) = test_app().await;
+    let url = spawn_mock_jellyfin("canonical", "Server A", "12.0.1").await;
+    let payload =
+        json!({ "name": "A", "url": url, "apiKey": "qa-key", "provider": "Jellyfin" }).to_string();
+
+    let (status, created) = send_req(
+        &app,
+        Method::POST,
+        "/api/settings/jellyfin-servers",
+        Some(&admin_cookie),
+        Some(&payload),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["server"]["provider"], "jellyfin");
+
+    let stored: String = sqlx::query_scalar(r#"SELECT "provider" FROM "Server""#)
+        .fetch_one(db.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(stored, "jellyfin");
+
+    // A provider this build cannot open is listed as offline, never probed as Jellyfin.
+    sqlx::query(r#"UPDATE "Server" SET "provider"='plex'"#)
+        .execute(db.as_sqlite().unwrap())
+        .await
+        .unwrap();
+    let (_, listed) = send_req(
+        &app,
+        Method::GET,
+        "/api/settings/jellyfin-servers",
+        Some(&admin_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(listed["servers"][0]["provider"], "plex");
+    assert_eq!(listed["servers"][0]["connectionState"], "offline");
+}

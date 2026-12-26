@@ -93,39 +93,35 @@ impl RateLimiter {
             guard.entries.retain(|_, entry| entry.reset > now);
         }
 
-        let exists = guard.entries.contains_key(key);
-        if !exists && guard.entries.len() >= MAX_TRACKED_KEYS {
+        if let Some(existing) = guard.entries.get_mut(key) {
+            if existing.reset <= now {
+                existing.count = 1;
+                existing.reset = now + self.window;
+                return Ok(());
+            }
+            existing.count = existing.count.saturating_add(1);
+            if existing.count > self.max {
+                let remaining = existing
+                    .reset
+                    .saturating_duration_since(now)
+                    .as_secs_f64()
+                    .ceil() as u64;
+                return Err(remaining.max(1));
+            }
+            return Ok(());
+        }
+
+        if guard.entries.len() >= MAX_TRACKED_KEYS {
             return Err(self.window.as_secs_f64().ceil().max(1.0) as u64);
         }
 
-        let entry = match guard.entries.get_mut(key) {
-            Some(existing) if existing.reset > now => existing,
-            _ => {
-                guard.entries.insert(
-                    key.to_owned(),
-                    LimiterEntry {
-                        count: 0,
-                        reset: now + self.window,
-                    },
-                );
-                // Safe because we just inserted `key` while holding the mutex.
-                match guard.entries.get_mut(key) {
-                    Some(inserted) => inserted,
-                    None => return Err(1),
-                }
-            }
-        };
-
-        entry.count = entry.count.saturating_add(1);
-        if entry.count > self.max {
-            let remaining = entry
-                .reset
-                .saturating_duration_since(now)
-                .as_secs_f64()
-                .ceil() as u64;
-            return Err(remaining.max(1));
-        }
-
+        guard.entries.insert(
+            key.to_owned(),
+            LimiterEntry {
+                count: 1,
+                reset: now + self.window,
+            },
+        );
         Ok(())
     }
 }

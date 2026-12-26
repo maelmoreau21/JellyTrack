@@ -50,12 +50,7 @@ pub fn request_host(headers: &HeaderMap, uri: &Uri) -> String {
     uri.authority().map_or_default(|a| a.as_str().to_owned())
 }
 
-/// Extracts the client IP from HTTP headers and peer address using the current environment.
-pub fn client_ip_from_headers(remote_addr: &str, headers: &HeaderMap) -> String {
-    client_ip_from_headers_with(remote_addr, headers, |k| std::env::var(k).ok())
-}
-
-/// Custom-env variant of [`client_ip_from_headers`].
+/// Extracts the client IP from HTTP headers and peer address.
 pub fn client_ip_from_headers_with<F>(remote_addr: &str, headers: &HeaderMap, get: F) -> String
 where
     F: Fn(&str) -> Option<String>,
@@ -73,11 +68,6 @@ where
 ///
 /// Mirrors Go's `SameOrigin`: `X-Forwarded-Host` is honored ONLY when `remote_addr`
 /// belongs to a trusted proxy peer (`TRUST_PROXY_HEADERS` + `TRUSTED_PROXY_CIDRS`).
-pub fn same_origin(headers: &HeaderMap, host: &str, remote_addr: &str) -> bool {
-    same_origin_with(headers, host, remote_addr, |k| std::env::var(k).ok())
-}
-
-/// Custom-env variant of [`same_origin`] for deterministic testing.
 pub fn same_origin_with<F>(headers: &HeaderMap, host: &str, remote_addr: &str, get: F) -> bool
 where
     F: Fn(&str) -> Option<String>,
@@ -150,18 +140,6 @@ where
 /// Detects the public base URL used for OIDC callbacks.
 ///
 /// Mirrors Go's `detectBaseURL`.
-pub fn detect_base_url(
-    headers: Option<&HeaderMap>,
-    host: &str,
-    remote_addr: &str,
-    is_tls: bool,
-) -> String {
-    detect_base_url_with(headers, host, remote_addr, is_tls, |k| {
-        std::env::var(k).ok()
-    })
-}
-
-/// Custom-env variant of [`detect_base_url`] for deterministic testing.
 pub fn detect_base_url_with<F>(
     headers: Option<&HeaderMap>,
     host: &str,
@@ -229,11 +207,6 @@ where
 /// Determines whether session/OIDC cookies should carry the `Secure` attribute.
 ///
 /// Mirrors Go's `Manager.cookieSecure`.
-pub fn cookie_secure(headers: Option<&HeaderMap>, remote_addr: &str, is_tls: bool) -> bool {
-    cookie_secure_with(headers, remote_addr, is_tls, |k| std::env::var(k).ok())
-}
-
-/// Custom-env variant of [`cookie_secure`] for deterministic testing.
 pub fn cookie_secure_with<F>(
     headers: Option<&HeaderMap>,
     remote_addr: &str,

@@ -3,18 +3,21 @@
 use std::sync::{Arc, OnceLock};
 
 use axum::Router;
-use axum::middleware;
+use axum::extract::{Request, State};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use jellytrack_auth::AuthManager;
 use jellytrack_core::config::{Config, DatabaseDriver};
 use jellytrack_core::geoip::Resolver as GeoIpResolver;
 use jellytrack_db::Database;
-use jellytrack_plugin::{PluginError, PluginHandler};
+use jellytrack_plugin::{PluginError, PluginHandler, PluginHandlerConfig};
 use thiserror::Error;
-use tokio::sync::{Mutex, broadcast};
-use tracing::warn;
+use tokio::sync::Mutex;
+use tracing::{error, warn};
 
 use crate::dashboard_cache::DashboardCache;
 use crate::library_access::LibraryAccessCache;
+use crate::responses::server_error;
 
 /// Errors occurring during `jellytrack-web` initialization.
 #[derive(Debug, Error)]
@@ -43,8 +46,6 @@ pub struct AppState {
     pub library_cache: LibraryAccessCache,
     /// Mutex serializing destructive library-name repair runs.
     pub library_repair_lock: Arc<Mutex<()>>,
-    /// Broadcast channel for pushing live event notifications.
-    pub live_tx: broadcast::Sender<String>,
     /// Uncompressed internal API router used by `/api/dashboard/live` snapshots.
     pub live_router: Arc<OnceLock<Router>>,
 }
@@ -53,7 +54,6 @@ impl AppState {
     /// Builds [`AppState`] from a live [`Database`] and runtime [`Config`].
     pub fn new(db: Database, config: Config) -> Result<Self, WebError> {
         let auth = Arc::new(AuthManager::new(db.clone()));
-        let plugin = Arc::new(PluginHandler::new(db.clone())?);
         let (geoip_resolver, geoip_err) = GeoIpResolver::open_or_empty(&config.geoip_database_path);
         if let Some(err) = geoip_err {
             warn!(
@@ -62,13 +62,15 @@ impl AppState {
                 "GeoIP database unavailable; country lookups disabled"
             );
         }
-        Ok(Self::with_components(
-            db,
-            config,
-            auth,
-            plugin,
-            Arc::new(geoip_resolver),
-        ))
+        let geoip = Arc::new(geoip_resolver);
+        let plugin = Arc::new(PluginHandler::with_config(
+            db.clone(),
+            PluginHandlerConfig {
+                geoip: Some(Arc::clone(&geoip)),
+                ..PluginHandlerConfig::default()
+            },
+        )?);
+        Ok(Self::with_components(db, config, auth, plugin, geoip))
     }
 
     /// Builds [`AppState`] from explicitly provided components (ideal for tests).
@@ -79,7 +81,6 @@ impl AppState {
         plugin: Arc<PluginHandler>,
         geoip: Arc<GeoIpResolver>,
     ) -> Self {
-        let (live_tx, _) = broadcast::channel(64);
         Self {
             db,
             config,
@@ -89,7 +90,6 @@ impl AppState {
             dashboard_cache: DashboardCache::default(),
             library_cache: LibraryAccessCache::default(),
             library_repair_lock: Arc::new(Mutex::new(())),
-            live_tx,
             live_router: Arc::new(OnceLock::new()),
         }
     }
@@ -117,9 +117,39 @@ pub fn protect_user(router: Router<AppState>, state: &AppState) -> Router<AppSta
 }
 
 /// Wraps a sub-router with JellyTrack admin authentication (`require_admin`).
+///
+/// Mutations run to completion even if the browser disconnects, so their audit
+/// entry, cache invalidation and temporary-file cleanup are never skipped.
 pub fn protect_admin(router: Router<AppState>, state: &AppState) -> Router<AppState> {
-    router.layer(middleware::from_fn_with_state(
-        Arc::clone(&state.auth),
-        jellytrack_auth::require_admin,
-    ))
+    router
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            complete_mutation,
+        ))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state.auth),
+            jellytrack_auth::require_admin,
+        ))
+}
+
+async fn complete_mutation(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.method().is_safe() {
+        return next.run(request).await;
+    }
+    let task = tokio::spawn(async move {
+        let response = next.run(request).await;
+        state.clear_library_access_cache();
+        response
+    });
+    match task.await {
+        Ok(response) => response,
+        Err(err) => {
+            error!(error = %err, "admin action aborted");
+            server_error("Erreur interne.")
+        }
+    }
 }

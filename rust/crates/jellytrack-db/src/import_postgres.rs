@@ -149,7 +149,7 @@ async fn run_import(
     let mut expected = BTreeMap::new();
     for &table in IMPORT_TABLES {
         let count_sql = format!("SELECT count(*) FROM {}", quote_identifier(table));
-        let count: i64 = sqlx::query_scalar(&count_sql)
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(&*count_sql))
             .fetch_one(&mut *source_tx)
             .await
             .map_err(|err| DbError::operation(format!("count source table {table}"), err))?;
@@ -220,7 +220,7 @@ async fn copy_all_tables(
     for &table in IMPORT_TABLES {
         let inserted = copy_table(source_tx, target, table).await?;
         let count_sql = format!("SELECT count(*) FROM {}", quote_identifier(table));
-        let target_count: i64 = sqlx::query_scalar(&count_sql)
+        let target_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(&*count_sql))
             .fetch_one(target)
             .await
             .map_err(|err| DbError::operation(format!("verify target table {table}"), err))?;
@@ -247,7 +247,11 @@ async fn copy_table(
     target: &SqlitePool,
     table: &str,
 ) -> DbResult<i64> {
-    let columns = sqlite_columns(target, table).await?;
+    // A source that predates the latest migrations lacks their columns; SQLite then
+    // applies the column default, or refuses the row when there is none.
+    let source_columns = postgres_columns(source_tx, table).await?;
+    let mut columns = sqlite_columns(target, table).await?;
+    columns.retain(|column| source_columns.contains(column));
     let placeholders = vec!["?"; columns.len()].join(",");
     let quoted_columns: Vec<String> = columns.iter().map(|col| quote_identifier(col)).collect();
     let insert_sql = format!(
@@ -261,7 +265,7 @@ async fn copy_table(
         quote_identifier(table)
     );
     source_tx
-        .execute(declare_sql.as_str())
+        .execute(sqlx::AssertSqlSafe(declare_sql))
         .await
         .map_err(|err| DbError::operation(format!("open cursor for source table {table}"), err))?;
 
@@ -273,7 +277,7 @@ async fn copy_table(
 
     let mut copied: i64 = 0;
     loop {
-        let batch: Vec<String> = sqlx::query_scalar(&fetch_sql)
+        let batch: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(&*fetch_sql))
             .persistent(false)
             .fetch_all(&mut **source_tx)
             .await
@@ -310,7 +314,7 @@ async fn bind_and_execute(
     insert_sql: &str,
     values: Vec<SqliteCellValue>,
 ) -> Result<(), sqlx::Error> {
-    let mut query = sqlx::query(insert_sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(insert_sql));
     for value in values {
         query = match value {
             SqliteCellValue::Null => query.bind(Option::<String>::None),
@@ -323,26 +327,31 @@ async fn bind_and_execute(
     Ok(())
 }
 
+async fn postgres_columns(
+    tx: &mut Transaction<'_, Postgres>,
+    table: &str,
+) -> DbResult<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT attname::text FROM pg_attribute WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped",
+    )
+    .bind(quote_identifier(table))
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|err| DbError::operation(format!("read source columns for {table}"), err))
+}
+
 async fn sqlite_columns(pool: &SqlitePool, table: &str) -> DbResult<Vec<String>> {
-    let pragma = format!("PRAGMA table_info({})", quote_identifier(table));
-    let rows = sqlx::query(&pragma)
-        .fetch_all(pool)
-        .await
-        .map_err(|err| DbError::operation(format!("read target columns for {table}"), err))?;
-
-    let mut columns = Vec::with_capacity(rows.len());
-    for row in rows {
-        let name: String = sqlx::Row::try_get(&row, "name")
-            .map_err(|err| DbError::operation(format!("scan target columns for {table}"), err))?;
-        columns.push(name);
-    }
-
+    let columns: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info(?) ORDER BY cid")
+            .bind(table)
+            .fetch_all(pool)
+            .await
+            .map_err(|err| DbError::operation(format!("read target columns for {table}"), err))?;
     if columns.is_empty() {
         return Err(DbError::Import(format!(
             "target table {table} has no columns"
         )));
     }
-
     Ok(columns)
 }
 

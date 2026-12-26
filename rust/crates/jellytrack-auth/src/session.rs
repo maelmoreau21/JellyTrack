@@ -1,5 +1,5 @@
-//! Session cookie HMAC signing/verification, CSRF token generation, session
-//! cleanup/revocation, and stale Jellyfin session revocation.
+//! Session cookie HMAC signing/verification, CSRF token generation, and stale
+//! Jellyfin session revocation.
 //!
 //! Mirrors Go's `sign`, `verify`, `csrf`, `checkCSRF`, and `internal/auth/session_check.go`.
 
@@ -10,7 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, SecondsFormat, Utc};
 use jellytrack_core::security::{constant_time_eq, encode_hex, hmac_sha256};
-use jellytrack_db::{Database, format_utc};
+use jellytrack_db::Database;
 use jellytrack_jellyfin::client::{AuthenticatedUser, Client as JellyfinClient};
 
 use crate::error::AuthError;
@@ -92,52 +92,6 @@ pub fn verify_csrf_token(secret: &str, session_id: &str, given: &str) -> bool {
         return false;
     };
     constant_time_eq(given.as_bytes(), expected.as_bytes())
-}
-
-/// Deletes expired rows from `"AuthSession"` and returns the number of rows removed.
-pub async fn cleanup_expired_sessions(db: &Database) -> Result<u64, AuthError> {
-    let now = Utc::now();
-    let sql = db.bind(r#"DELETE FROM "AuthSession" WHERE "expiresAt" <= ?"#);
-    let affected = match db {
-        Database::Sqlite(pool) => sqlx::query(&sql)
-            .bind(format_utc(now))
-            .execute(pool)
-            .await?
-            .rows_affected(),
-        Database::Postgres(pool) => sqlx::query(&sql)
-            .bind(now)
-            .execute(pool)
-            .await?
-            .rows_affected(),
-    };
-    Ok(affected)
-}
-
-/// Revokes all active sessions globally by updating `"GlobalSettings"."authSessionsRevokedAt"`
-/// and deleting all rows in `"AuthSession"`.
-pub async fn revoke_all_sessions(db: &Database) -> Result<(), AuthError> {
-    let now = Utc::now();
-    let upsert_sql = db.bind(
-        r#"INSERT INTO "GlobalSettings" ("id", "authSessionsRevokedAt") VALUES ('global', ?) ON CONFLICT("id") DO UPDATE SET "authSessionsRevokedAt" = excluded."authSessionsRevokedAt""#,
-    );
-    match db {
-        Database::Sqlite(pool) => {
-            sqlx::query(&upsert_sql)
-                .bind(format_utc(now))
-                .execute(pool)
-                .await?;
-            sqlx::query(r#"DELETE FROM "AuthSession""#)
-                .execute(pool)
-                .await?;
-        }
-        Database::Postgres(pool) => {
-            sqlx::query(&upsert_sql).bind(now).execute(pool).await?;
-            sqlx::query(r#"DELETE FROM "AuthSession""#)
-                .execute(pool)
-                .await?;
-        }
-    }
-    Ok(())
 }
 
 /// Outcome of [`revoke_stale_sessions`].
@@ -233,13 +187,13 @@ where
             }
             match db {
                 Database::Sqlite(pool) => {
-                    sqlx::query(&delete_sql)
+                    sqlx::query(sqlx::AssertSqlSafe(&*delete_sql))
                         .bind(&session.id)
                         .execute(pool)
                         .await?;
                 }
                 Database::Postgres(pool) => {
-                    sqlx::query(&delete_sql)
+                    sqlx::query(sqlx::AssertSqlSafe(&*delete_sql))
                         .bind(&session.id)
                         .execute(pool)
                         .await?;
@@ -263,13 +217,13 @@ where
     let sql = db.bind(r#"SELECT "url", COALESCE("jellyfinApiKey", '') FROM "Server" WHERE "id"=?"#);
     let row: Option<(String, String)> = match db {
         Database::Sqlite(pool) => {
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
                 .bind(server_id)
                 .fetch_optional(pool)
                 .await?
         }
         Database::Postgres(pool) => {
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
                 .bind(server_id)
                 .fetch_optional(pool)
                 .await?

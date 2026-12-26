@@ -2,12 +2,13 @@
 //!
 //! Ports Go's `internal/api/user_handlers.go`, `users_profile.go`, and
 //! `personal_accounts.go`. Auth routes (`/api/auth/*`, `/api/me/accounts*`) are
-//! mounted directly in `jellytrack_web::build_router`.
+//! mounted directly in `jellytrack_web::build_router`, and Wrapped aggregation
+//! delegates to canonical `crate::routes::analytics_history::wrapped`.
 
-pub mod handlers;
+pub mod detail;
+pub mod list;
 pub mod personal;
 pub mod profile;
-pub mod wrapped;
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -22,17 +23,17 @@ pub fn router(state: AppState) -> Router<AppState> {
             .route("/api/me/wrapped", get(personal::personal_wrapped))
             .route("/api/me/server", get(personal::own_server))
             .route("/api/me/server/sync", post(personal::own_server_sync))
-            .route("/api/users/{id}", get(handlers::user_detail))
+            .route("/api/users/{id}", get(detail::user_detail))
             .route(
                 "/api/users/{id}/active-stream",
-                get(handlers::user_active_stream),
+                get(detail::user_active_stream),
             )
-            .route("/api/wrapped/{id}", get(handlers::user_wrapped)),
+            .route("/api/wrapped/{id}", get(detail::user_wrapped)),
         &state,
     );
 
     let admin_routes = protect_admin(
-        Router::new().route("/api/users", get(handlers::list_users)),
+        Router::new().route("/api/users", get(list::list_users)),
         &state,
     );
 

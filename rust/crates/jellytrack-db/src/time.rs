@@ -52,11 +52,32 @@ pub fn format_utc(dt: DateTime<Utc>) -> String {
     }
 }
 
+/// Rewrites a timestamp read as text into the RFC 3339 form that browsers parse
+/// reliably; PostgreSQL and SQLite both print `2026-10-07 10:00:00` with a space.
+pub fn api_time(raw: String) -> String {
+    match parse_time(&raw) {
+        Ok(parsed) => format_utc(parsed),
+        Err(_) => raw,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    #[test]
+    fn api_time_normalizes_database_text() {
+        for raw in [
+            "2026-10-07 10:00:00",
+            "2026-10-07 12:00:00+02",
+            "2026-10-07T10:00:00Z",
+        ] {
+            assert_eq!(api_time(raw.to_owned()), "2026-10-07T10:00:00Z");
+        }
+        assert_eq!(api_time("never".to_owned()), "never");
+    }
 
     #[test]
     fn parses_all_supported_database_layouts() {

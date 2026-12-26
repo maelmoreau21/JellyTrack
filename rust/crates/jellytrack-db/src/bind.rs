@@ -1,17 +1,18 @@
 //! Driver-aware SQL placeholder rebinding (`?` -> `$1, $2, ...` for PostgreSQL).
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use jellytrack_core::config::DatabaseDriver;
 
-/// Converts positional `?` placeholders to PostgreSQL `$1`, `$2`, ... placeholders
-/// while leaving `?` characters inside single-quoted string literals and
-/// double-quoted identifier literals (including escaped `''` / `""`) untouched.
+/// Converts positional `?` placeholders to PostgreSQL `$1`, `$2`, ... while leaving
+/// `?` inside quoted literals (including escaped `''` / `""`) untouched.
 ///
-/// For SQLite, returns the query unchanged.
-pub fn bind_query(query: &str, driver: DatabaseDriver) -> String {
-    if driver != DatabaseDriver::Postgres {
-        return query.to_owned();
+/// SQLite queries, and PostgreSQL queries without placeholders, are returned as is.
+pub fn bind_query<'a>(query: impl Into<Cow<'a, str>>, driver: DatabaseDriver) -> Cow<'a, str> {
+    let query = query.into();
+    if driver != DatabaseDriver::Postgres || !query.contains('?') {
+        return query;
     }
 
     let mut out = String::with_capacity(query.len() + 8);
@@ -49,7 +50,7 @@ pub fn bind_query(query: &str, driver: DatabaseDriver) -> String {
         out.push(ch);
     }
 
-    out
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -57,8 +58,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sqlite_returns_query_unchanged() {
+    fn sqlite_returns_borrowed_without_allocation() {
         let query = r#"SELECT '?', "?" FROM t WHERE a = ? AND b = ?"#;
+        let bound = bind_query(query, DatabaseDriver::Sqlite);
+        assert!(matches!(bound, Cow::Borrowed(_)));
+        assert_eq!(bound, query);
         assert_eq!(bind_query(query, DatabaseDriver::Sqlite), query);
     }
 
@@ -78,8 +82,14 @@ mod tests {
     }
 
     #[test]
-    fn postgres_handles_empty_and_placeholder_free_queries() {
-        assert_eq!(bind_query("", DatabaseDriver::Postgres), "");
-        assert_eq!(bind_query("SELECT 1", DatabaseDriver::Postgres), "SELECT 1");
+    fn postgres_handles_empty_and_placeholder_free_queries_without_allocation() {
+        assert!(matches!(
+            bind_query("", DatabaseDriver::Postgres),
+            Cow::Borrowed("")
+        ));
+        assert!(matches!(
+            bind_query("SELECT 1", DatabaseDriver::Postgres),
+            Cow::Borrowed("SELECT 1")
+        ));
     }
 }

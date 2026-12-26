@@ -16,7 +16,6 @@ axum = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 clap = { workspace = true }
-dotenvy = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 jellytrack-auth = { workspace = true }
@@ -24,12 +23,10 @@ jellytrack-backup = { workspace = true }
 jellytrack-core = { workspace = true }
 jellytrack-db = { workspace = true }
 jellytrack-jellyfin = { workspace = true }
-jellytrack-plugin = { workspace = true }
 jellytrack-stats = { workspace = true }
 jellytrack-web = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }
-rustls-pemfile = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
@@ -38,7 +35,8 @@ tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 tower = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+jellytrack-plugin = { workspace = true }
 tempfile = { workspace = true }
+tracing-subscriber = { workspace = true }

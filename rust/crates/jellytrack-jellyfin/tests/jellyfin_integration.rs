@@ -13,9 +13,9 @@ use axum::extract::Query;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use jellytrack_core::DatabaseDriver;
-use jellytrack_db::{Database, TestDatabase};
+use jellytrack_db::{Database, TestDatabase, library_name_sql};
 use jellytrack_jellyfin::{
-    Client, JellyfinError, SyncTarget, authenticate, library_name_sql, sync_all_servers, sync_one,
+    Client, JellyfinError, SyncTarget, authenticate, sync_all_servers, sync_one,
 };
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
@@ -65,7 +65,7 @@ async fn library_name_traverses_nested_and_uuid_parents_with_server_isolation() 
         ("folder", "Séries"),
         ("cycle-a", "Unknown"),
     ] {
-        let got: String = sqlx::query_scalar(&sql)
+        let got: String = sqlx::query_scalar(sqlx::AssertSqlSafe(&*sql))
             .bind(id)
             .fetch_one(pool)
             .await
@@ -99,10 +99,6 @@ async fn authenticate_by_name_and_client_endpoints() {
         .route(
             "/Users/u1",
             get(|| async { r#"{"Id":"u1","Name":"Mael","Policy":{"IsAdministrator":true}}"# }),
-        )
-        .route(
-            "/Items/m1/Images/Primary",
-            get(|| async { ([("content-type", "image/png")], vec![0x89, 0x50, 0x4E, 0x47]) }),
         );
 
     let (base_url, handle) = spawn_mock_server(app).await;
@@ -118,13 +114,6 @@ async fn authenticate_by_name_and_client_endpoints() {
 
     let auth_user = client.authentication_user("u1").await.unwrap();
     assert!(auth_user.policy.is_administrator);
-
-    let (img_bytes, content_type) = client
-        .fetch_image("/Items/m1/Images/Primary")
-        .await
-        .unwrap();
-    assert_eq!(img_bytes, vec![0x89, 0x50, 0x4E, 0x47]);
-    assert_eq!(content_type.as_deref(), Some("image/png"));
 
     handle.abort();
 }
@@ -528,7 +517,10 @@ async fn sync_recognizes_legacy_host_alias_without_changing_history_or_plugin_sc
                 r#"INSERT INTO "PlaybackHistory"("id","serverId","userId","mediaId","durationWatched","playMethod") VALUES('p','{INTERNAL_ID}','u','m',120,'DirectPlay')"#
             ),
         ] {
-            sqlx::query(&query).execute(pool).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(&*query))
+                .execute(pool)
+                .await
+                .unwrap();
         }
 
         let target = SyncTarget {
@@ -552,10 +544,12 @@ async fn sync_recognizes_legacy_host_alias_without_changing_history_or_plugin_sc
         assert_eq!(stored, alias);
 
         for table in ["Server", "User", "Media", "PlaybackHistory"] {
-            let count: i64 = sqlx::query_scalar(&format!(r#"SELECT COUNT(*) FROM "{table}""#))
-                .fetch_one(pool)
-                .await
-                .unwrap();
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                r#"SELECT COUNT(*) FROM "{table}""#
+            )))
+            .fetch_one(pool)
+            .await
+            .unwrap();
             assert_eq!(count, 1, "duplicate rows in {table} for alias {alias}");
         }
         handle.abort();

@@ -6,13 +6,16 @@
 
 pub mod plugin_keys;
 pub mod servers;
+mod servers_write;
 pub mod settings;
+pub(crate) mod settings_tx;
+mod settings_update;
 pub mod webhook_discord;
 
 use axum::Router;
 use axum::routing::{delete, get, post};
 
-use crate::state::{AppState, protect_admin};
+use crate::state::{AppState, protect_admin, protect_user};
 
 /// Registers all settings, server management, plugin API key, sync, Discord newsletter,
 /// and Jellyfin webhook routes.
@@ -49,11 +52,15 @@ pub fn router(state: AppState) -> Router<AppState> {
                     .post(plugin_keys::rotate_plugin_api_key)
                     .delete(plugin_keys::revoke_plugin_api_key),
             )
-            .route("/api/sync", post(servers::trigger_sync))
-            .route(
-                "/api/newsletter/discord-post",
-                post(webhook_discord::discord_post),
-            ),
+            .route("/api/sync", post(servers::trigger_sync)),
+        &state,
+    );
+    // Open to standard users only when the `newsletterAccess` setting allows it.
+    let user_routes = protect_user(
+        Router::new().route(
+            "/api/newsletter/discord-post",
+            post(webhook_discord::discord_post),
+        ),
         &state,
     );
 
@@ -64,5 +71,8 @@ pub fn router(state: AppState) -> Router<AppState> {
             .options(webhook_discord::jellyfin_webhook_options),
     );
 
-    Router::new().merge(admin_routes).merge(webhook_routes)
+    Router::new()
+        .merge(admin_routes)
+        .merge(user_routes)
+        .merge(webhook_routes)
 }

@@ -12,7 +12,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
@@ -27,8 +27,10 @@ const LIVE_STREAM_DEADLINE: Duration = Duration::from_secs(24);
 const MAX_SNAPSHOT_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// Handles `GET /api/dashboard/live` for authenticated administrators.
-pub async fn handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub async fn handler(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(16);
+    // Snapshots honour the same `?servers=` filter as the page that opened the stream.
+    let query = uri.query().map_or_default(|raw| format!("?{raw}"));
 
     tokio::spawn(async move {
         if tx
@@ -40,7 +42,11 @@ pub async fn handler(State(state): State<AppState>, headers: HeaderMap) -> Respo
         }
 
         let deadline = Instant::now() + LIVE_STREAM_DEADLINE;
-        let mut ticker = tokio::time::interval(LIVE_TICK_INTERVAL);
+        // The first snapshot is sent below, so the first tick must wait.
+        let mut ticker = tokio::time::interval_at(
+            tokio::time::Instant::now() + LIVE_TICK_INTERVAL,
+            LIVE_TICK_INTERVAL,
+        );
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         let mut previous: Option<String> = None;
@@ -75,7 +81,9 @@ pub async fn handler(State(state): State<AppState>, headers: HeaderMap) -> Respo
                 }
 
                 for (name, path) in endpoints {
-                    if let Some(value) = capture_json(router, path, &headers).await {
+                    if let Some(value) =
+                        capture_json(router, &format!("{path}{query}"), &headers).await
+                    {
                         snapshot.insert(name.to_owned(), value);
                     }
                 }

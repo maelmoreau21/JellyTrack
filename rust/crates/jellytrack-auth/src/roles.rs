@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::identity::same_jellyfin_id;
+use crate::identity::{eq_fold, same_jellyfin_id};
 
 /// Current authenticated session principal.
 ///
@@ -12,6 +12,9 @@ use crate::identity::same_jellyfin_id;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Principal {
+    /// Client address of the current request, for audit entries (never stored).
+    #[serde(skip)]
+    pub client_ip: String,
     /// Display username associated with this session.
     #[serde(default)]
     pub username: String,
@@ -70,14 +73,15 @@ impl Principal {
     /// Returns `true` if the principal holds global JellyTrack administration privileges.
     ///
     /// Matches Go's `Principal.IsAdmin`: `"super_admin"` is always global admin,
-    /// while legacy `"admin"` is global only when not scoped to a remote server,
-    /// OIDC, or Jellyfin login.
+    /// while legacy `"admin"` is global only for a local session.
     pub fn is_admin(&self) -> bool {
-        self.role == "super_admin"
-            || (self.role == "admin"
-                && self.auth_server_id.is_empty()
-                && self.auth_method != "oidc"
-                && self.auth_method != "jellyfin")
+        self.role == "super_admin" || (self.role == "admin" && self.is_local_session())
+    }
+
+    /// Reports whether this session comes from JellyTrack itself. Listing the local
+    /// methods keeps every media server or SSO method, present or future, out.
+    pub(crate) fn is_local_session(&self) -> bool {
+        self.auth_server_id.is_empty() && matches!(self.auth_method.as_str(), "" | "local-admin")
     }
 
     /// Returns `true` if the principal can administer `server_id`.
@@ -135,9 +139,7 @@ pub fn oidc_admin_allowed(principal: &Principal, cfg: &ResolvedOidcConfig) -> bo
     }
     cfg.enabled
         && !cfg.admin_group.is_empty()
-        && principal
-            .oidc_admin_group
-            .eq_ignore_ascii_case(&cfg.admin_group)
+        && eq_fold(&principal.oidc_admin_group, &cfg.admin_group)
         && principal.oidc_issuer == cfg.issuer
 }
 
@@ -152,11 +154,6 @@ struct GlobalIdentityGrant {
 
 /// Reports whether `(server_id, user_id)` holds an explicit operator-configured global
 /// `super_admin` grant in `JELLYTRACK_SUPER_ADMIN_IDENTITIES`.
-pub fn global_identity_allowed(server_id: &str, user_id: &str) -> bool {
-    global_identity_allowed_with(server_id, user_id, |k| std::env::var(k).ok())
-}
-
-/// Custom-env variant of [`global_identity_allowed`] for deterministic testing.
 pub fn global_identity_allowed_with<F>(server_id: &str, user_id: &str, get: F) -> bool
 where
     F: Fn(&str) -> Option<String>,
@@ -173,4 +170,23 @@ where
     grants
         .iter()
         .any(|grant| grant.server_id == server_id && same_jellyfin_id(&grant.user_id, user_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Principal;
+
+    #[test]
+    fn admin_role_is_global_only_for_local_sessions() {
+        let admin = |auth_method: &str| Principal {
+            auth_method: auth_method.to_owned(),
+            ..Principal::new("alice", "admin")
+        };
+        for local in ["", "local-admin"] {
+            assert!(admin(local).is_admin(), "{local}");
+        }
+        for remote in ["jellyfin", "oidc", "emby", "plex", "unknown"] {
+            assert!(!admin(remote).is_admin(), "{remote}");
+        }
+    }
 }

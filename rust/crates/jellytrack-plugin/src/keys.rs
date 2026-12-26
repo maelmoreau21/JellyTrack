@@ -10,7 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::Utc;
 use jellytrack_core::security::{constant_time_eq, generate_random_bytes, hmac_sha256};
-use jellytrack_db::{Database, parse_time};
+use jellytrack_db::parse_time;
 use scrypt::Params as ScryptParams;
 
 use crate::error::{PluginError, PluginResult};
@@ -38,6 +38,15 @@ pub struct KeySnapshot {
     pub previous: Option<String>,
     /// Optional RFC3339/timestamp string marking previous-key expiry.
     pub previous_expires_at: Option<String>,
+    /// Optional RFC3339/timestamp string marking active-key expiry.
+    pub expires_at: Option<String>,
+}
+
+impl KeySnapshot {
+    /// Reports whether the active key has an expiry date that has passed.
+    pub fn is_expired(&self) -> bool {
+        self.expires_at.is_some() && !valid_expiry(self.expires_at.as_deref())
+    }
 }
 
 /// Parsed server-scoped `jts4.<server_b64>.<sig_b64>` plugin token.
@@ -74,7 +83,7 @@ pub fn hash_plugin_key(raw_key: &str, pepper: &str) -> PluginResult<String> {
     } else {
         format!("{pepper}:{raw_key}")
     };
-    let params = ScryptParams::new(SCRYPT_LOG_N, SCRYPT_R, SCRYPT_P, KEY_HASH_LENGTH)
+    let params = ScryptParams::new(SCRYPT_LOG_N, SCRYPT_R, SCRYPT_P)
         .map_err(|err| PluginError::Crypto(format!("invalid scrypt params: {err}")))?;
     let mut digest = [0u8; KEY_HASH_LENGTH];
     scrypt::scrypt(input.as_bytes(), &salt, &params, &mut digest)
@@ -169,7 +178,7 @@ pub fn verify_hash(raw_key: &str, stored: &str, peppers: &[String]) -> bool {
         return false;
     }
 
-    let Ok(params) = ScryptParams::new(SCRYPT_LOG_N, SCRYPT_R, SCRYPT_P, KEY_HASH_LENGTH) else {
+    let Ok(params) = ScryptParams::new(SCRYPT_LOG_N, SCRYPT_R, SCRYPT_P) else {
         return false;
     };
 
@@ -211,7 +220,7 @@ pub fn extract_key_from_headers(authorization: Option<&str>, x_api_key: Option<&
 ///
 /// Always checks previous-key grace expiry on every call even when the scrypt
 /// check itself is satisfied from cache.
-pub fn verify_key(
+pub async fn verify_key(
     token: &str,
     snapshot: &KeySnapshot,
     cache: &KeyCache,
@@ -247,7 +256,7 @@ pub fn verify_key(
             continue;
         }
 
-        if cache.verify_repeated_hash(token, hash, peppers) {
+        if cache.verify_repeated_hash(token, hash, peppers).await {
             if is_previous && !valid_expiry(snapshot.previous_expires_at.as_deref()) {
                 continue;
             }
@@ -259,76 +268,6 @@ pub fn verify_key(
     }
 
     None
-}
-
-/// Reads the current and previous plugin API key hashes from `GlobalSettings`.
-pub async fn read_key_snapshot(db: &Database) -> PluginResult<KeySnapshot> {
-    match db {
-        Database::Sqlite(pool) => {
-            let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-                r#"SELECT "pluginApiKey","pluginPreviousApiKey","pluginPreviousApiKeyExpiresAt" FROM "GlobalSettings" WHERE "id"='global'"#,
-            )
-            .fetch_optional(pool)
-            .await?;
-            Ok(match row {
-                Some((current, previous, previous_expires_at)) => KeySnapshot {
-                    current,
-                    previous,
-                    previous_expires_at,
-                },
-                None => KeySnapshot::default(),
-            })
-        }
-        Database::Postgres(pool) => {
-            let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-                r#"SELECT "pluginApiKey","pluginPreviousApiKey","pluginPreviousApiKeyExpiresAt"::text FROM "GlobalSettings" WHERE "id"='global'"#,
-            )
-            .fetch_optional(pool)
-            .await?;
-            Ok(match row {
-                Some((current, previous, previous_expires_at)) => KeySnapshot {
-                    current,
-                    previous,
-                    previous_expires_at,
-                },
-                None => KeySnapshot::default(),
-            })
-        }
-    }
-}
-
-/// Checks whether the active plugin API key is expired when expiry enforcement is enabled.
-pub async fn is_key_expired(db: &Database, enforce_expiry: bool) -> bool {
-    if !enforce_expiry {
-        return false;
-    }
-    let expiry: Option<String> = match db {
-        Database::Sqlite(pool) => {
-            match sqlx::query_scalar::<_, Option<String>>(
-                r#"SELECT "pluginKeyExpiresAt" FROM "GlobalSettings" WHERE "id"='global'"#,
-            )
-            .fetch_one(pool)
-            .await
-            {
-                Ok(val) => val,
-                Err(_) => return true,
-            }
-        }
-        Database::Postgres(pool) => {
-            match sqlx::query_scalar::<_, Option<String>>(
-                r#"SELECT "pluginKeyExpiresAt"::text FROM "GlobalSettings" WHERE "id"='global'"#,
-            )
-            .fetch_one(pool)
-            .await
-            {
-                Ok(val) => val,
-                Err(_) => return true,
-            }
-        }
-    };
-    expiry
-        .as_deref()
-        .is_some_and(|raw| !valid_expiry(Some(raw)))
 }
 
 /// Returns `true` if `value` parses as a timestamp strictly after `Utc::now()`.
@@ -413,8 +352,8 @@ mod tests {
         assert!(!verify_scoped(&hashed, &parsed.server_id, "invalid"));
     }
 
-    #[test]
-    fn cached_verification_still_enforces_revocation_and_previous_expiry() {
+    #[tokio::test]
+    async fn cached_verification_still_enforces_revocation_and_previous_expiry() {
         let cache = KeyCache::new();
         let peppers = vec!["test-pepper".to_owned()];
         let (raw, hashed) = generate_plugin_key("test-pepper").unwrap();
@@ -423,14 +362,15 @@ mod tests {
             current: Some(hashed.clone()),
             previous: None,
             previous_expires_at: None,
+            expires_at: None,
         };
-        let verified = verify_key(&raw, &active, &cache, &peppers).unwrap();
+        let verified = verify_key(&raw, &active, &cache, &peppers).await.unwrap();
         assert!(!verified.used_previous);
         assert_eq!(cache.len(), 1);
 
         // Revoked key must be rejected even though cache is warm.
         let revoked = KeySnapshot::default();
-        assert!(verify_key(&raw, &revoked, &cache, &peppers).is_none());
+        assert!(verify_key(&raw, &revoked, &cache, &peppers).await.is_none());
 
         // Previous key within grace window succeeds.
         let future = format_utc(Utc::now() + ChronoDuration::minutes(1));
@@ -438,8 +378,9 @@ mod tests {
             current: None,
             previous: Some(hashed.clone()),
             previous_expires_at: Some(future),
+            expires_at: None,
         };
-        let verified_old = verify_key(&raw, &grace, &cache, &peppers).unwrap();
+        let verified_old = verify_key(&raw, &grace, &cache, &peppers).await.unwrap();
         assert!(verified_old.used_previous);
 
         // Expired previous key must be rejected even though cache is warm.
@@ -448,11 +389,16 @@ mod tests {
             current: None,
             previous: Some(hashed.clone()),
             previous_expires_at: Some(past),
+            expires_at: None,
         };
-        assert!(verify_key(&raw, &expired, &cache, &peppers).is_none());
+        assert!(verify_key(&raw, &expired, &cache, &peppers).await.is_none());
 
         // Invalid guesses are never retained in cache.
-        assert!(!cache.verify_repeated_hash("invalid", &hashed, &peppers));
+        assert!(
+            !cache
+                .verify_repeated_hash("invalid", &hashed, &peppers)
+                .await
+        );
         assert_eq!(cache.len(), 1);
     }
 

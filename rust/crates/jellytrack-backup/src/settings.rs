@@ -46,6 +46,7 @@ const GLOBAL_SETTINGS_COLUMNS: &[&str] = &[
     "pluginServerName",
     "pluginTelemetrySettings",
     "authRememberThirtyDaysEnabled",
+    "newsletterAccess",
     "resolutionThresholds",
     "ssoSettings",
 ];
@@ -185,7 +186,7 @@ pub(crate) async fn restore_global_settings_sqlite(
         };
 
         let sql = format!(r#"UPDATE "GlobalSettings" SET "{column}" = ? WHERE "id" = 'global'"#);
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql));
 
         if value.is_null() {
             query = query.bind(Option::<String>::None);
@@ -243,7 +244,7 @@ async fn restore_single_postgres_setting(
             DatabaseDriver::Postgres,
         );
         let libs = json_to_string_list(value)?;
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(libs)
             .execute(&mut **tx)
             .await
@@ -259,7 +260,7 @@ async fn restore_single_postgres_setting(
             Value::String(text) => Some(text.clone()),
             other => Some(serde_json::to_string(other)?),
         };
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(encoded)
             .execute(&mut **tx)
             .await
@@ -268,7 +269,7 @@ async fn restore_single_postgres_setting(
     }
 
     let sql = bind_query(
-        &format!(r#"UPDATE "GlobalSettings" SET "{column}" = ? WHERE "id" = 'global'"#),
+        format!(r#"UPDATE "GlobalSettings" SET "{column}" = ? WHERE "id" = 'global'"#),
         DatabaseDriver::Postgres,
     );
 
@@ -276,7 +277,7 @@ async fn restore_single_postgres_setting(
         let flag = (!value.is_null())
             .then(|| json_to_bool(value, column))
             .transpose()?;
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(flag)
             .execute(&mut **tx)
             .await
@@ -292,7 +293,7 @@ async fn restore_single_postgres_setting(
                 })
             })
             .transpose()?;
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(int_val)
             .execute(&mut **tx)
             .await
@@ -308,7 +309,7 @@ async fn restore_single_postgres_setting(
                 )));
             }
         };
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(ts)
             .execute(&mut **tx)
             .await
@@ -319,7 +320,7 @@ async fn restore_single_postgres_setting(
             Value::String(text) => Some(text.clone()),
             other => Some(other.to_string()),
         };
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(text)
             .execute(&mut **tx)
             .await
@@ -452,10 +453,10 @@ pub(crate) fn json_to_string_list(value: &Value) -> BackupResult<Vec<String>> {
 }
 
 fn bind_sqlite_scalar<'q>(
-    query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
+    query: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments>,
     value: &Value,
     field: &str,
-) -> BackupResult<sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>>> {
+) -> BackupResult<sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments>> {
     match value {
         Value::Null => Ok(query.bind(Option::<String>::None)),
         Value::Bool(flag) => Ok(query.bind(i64::from(*flag))),

@@ -12,15 +12,11 @@ chrono = { workspace = true }
 chrono-tz = { workspace = true }
 jellytrack-core = { workspace = true }
 jellytrack-db = { workspace = true }
-jellytrack-jellyfin = { workspace = true }
-regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-tracing = { workspace = true }
-uuid = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

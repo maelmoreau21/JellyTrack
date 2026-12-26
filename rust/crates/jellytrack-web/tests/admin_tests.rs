@@ -247,6 +247,26 @@ async fn security_overview_audit_smart_settings_and_session_policy_work() {
         14
     );
 
+    // Unreadable stored settings are left alone instead of being replaced.
+    sqlx::query(r#"UPDATE "GlobalSettings" SET "resolutionThresholds"='{broken'"#)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, _) = send_admin_json(
+        &h,
+        Method::PATCH,
+        "/api/admin/security/smart-settings",
+        Some(json!({ "thresholds": { "ipAttemptThreshold": 60 } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let stored: String =
+        sqlx::query_scalar(r#"SELECT "resolutionThresholds" FROM "GlobalSettings""#)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, "{broken");
+
     // Session policy update & read.
     let (status, policy) = send_admin_json(
         &h,

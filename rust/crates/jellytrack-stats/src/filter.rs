@@ -9,7 +9,7 @@ use jellytrack_core::config::location_name;
 use jellytrack_db::format_utc;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgArguments;
-use sqlx::query::{Query, QueryAs};
+use sqlx::query::Query;
 use sqlx::sqlite::SqliteArguments;
 use sqlx::{Postgres, Sqlite};
 
@@ -55,16 +55,8 @@ pub enum SqlParam {
     Text(String),
     /// UTC timestamp parameter.
     Timestamp(DateTime<Utc>),
-}
-
-impl SqlParam {
-    /// Returns the string representation (RFC 3339 Nano for timestamps).
-    pub fn as_text_value(&self) -> String {
-        match self {
-            Self::Text(s) => s.clone(),
-            Self::Timestamp(dt) => format_utc(*dt),
-        }
-    }
+    /// 64-bit integer parameter.
+    Int(i64),
 }
 
 /// Resolved time window produced by [`time_bounds`].
@@ -255,9 +247,9 @@ pub fn playback_conditions(filter: &DashboardFilter) -> StatsResult<(Vec<String>
 
 /// Binds a slice of [`SqlParam`] values onto a SQLite `sqlx::query::Query`.
 pub fn bind_sqlite_query<'q>(
-    mut query: Query<'q, Sqlite, SqliteArguments<'q>>,
+    mut query: Query<'q, Sqlite, SqliteArguments>,
     params: &'q [SqlParam],
-) -> Query<'q, Sqlite, SqliteArguments<'q>> {
+) -> Query<'q, Sqlite, SqliteArguments> {
     for param in params {
         match param {
             SqlParam::Text(s) => {
@@ -266,23 +258,8 @@ pub fn bind_sqlite_query<'q>(
             SqlParam::Timestamp(dt) => {
                 query = query.bind(format_utc(*dt));
             }
-        }
-    }
-    query
-}
-
-/// Binds a slice of [`SqlParam`] values onto a SQLite `sqlx::query::QueryAs`.
-pub fn bind_sqlite_query_as<'q, O>(
-    mut query: QueryAs<'q, Sqlite, O, SqliteArguments<'q>>,
-    params: &'q [SqlParam],
-) -> QueryAs<'q, Sqlite, O, SqliteArguments<'q>> {
-    for param in params {
-        match param {
-            SqlParam::Text(s) => {
-                query = query.bind(s.as_str());
-            }
-            SqlParam::Timestamp(dt) => {
-                query = query.bind(format_utc(*dt));
+            SqlParam::Int(value) => {
+                query = query.bind(*value);
             }
         }
     }
@@ -302,23 +279,8 @@ pub fn bind_postgres_query<'q>(
             SqlParam::Timestamp(dt) => {
                 query = query.bind(*dt);
             }
-        }
-    }
-    query
-}
-
-/// Binds a slice of [`SqlParam`] values onto a PostgreSQL `sqlx::query::QueryAs`.
-pub fn bind_postgres_query_as<'q, O>(
-    mut query: QueryAs<'q, Postgres, O, PgArguments>,
-    params: &'q [SqlParam],
-) -> QueryAs<'q, Postgres, O, PgArguments> {
-    for param in params {
-        match param {
-            SqlParam::Text(s) => {
-                query = query.bind(s.as_str());
-            }
-            SqlParam::Timestamp(dt) => {
-                query = query.bind(*dt);
+            SqlParam::Int(value) => {
+                query = query.bind(*value);
             }
         }
     }

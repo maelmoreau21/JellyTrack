@@ -11,6 +11,7 @@ use jellytrack_core::requestip::rate_limit_key;
 use jellytrack_core::security::generate_random_bytes;
 
 use crate::error::AuthError;
+use crate::identity::eq_fold;
 
 /// Maximum login attempts allowed per client IP/prefix in one rate-limit window.
 pub const MAX_LOGIN_ATTEMPTS: usize = 5;
@@ -50,7 +51,7 @@ pub fn secret_value(values: &[Option<&str>]) -> String {
 ///
 /// Mirrors Go's `strongPassword`.
 pub fn strong_password(username: &str, password: &str) -> bool {
-    if password.len() < 12 || password.len() > 1024 || password.eq_ignore_ascii_case(username) {
+    if password.len() < 12 || password.len() > 1024 || eq_fold(password, username) {
         return false;
     }
     let mut lower = false;
@@ -81,6 +82,15 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         return false;
     }
     bcrypt::verify(password, hash).unwrap_or(false)
+}
+
+/// Runs [`verify_password`] off the async workers: one bcrypt check takes tens of
+/// milliseconds of CPU.
+pub(crate) async fn verify_password_blocking(password: &str, hash: &str) -> bool {
+    let (password, hash) = (password.to_owned(), hash.to_owned());
+    tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+        .await
+        .unwrap_or(false)
 }
 
 /// Generates `num_bytes` cryptographically secure random bytes encoded as unpadded URL-safe base64.
@@ -165,5 +175,23 @@ impl LoginRateLimiter {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.remove(&key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hash_password, verify_password_blocking};
+
+    #[tokio::test]
+    async fn password_check_leaves_the_async_worker_free() {
+        let hash = hash_password("secret").unwrap();
+        let mut check = std::pin::pin!(verify_password_blocking("secret", &hash));
+        tokio::select! {
+            biased;
+            _ = &mut check => panic!("bcrypt ran on the async worker"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(check.await);
+        assert!(!verify_password_blocking("wrong", &hash).await);
     }
 }

@@ -2,32 +2,6 @@
 
 use thiserror::Error;
 
-/// Top-level error enum aggregating all `jellytrack-core` error domains.
-#[derive(Debug, Error)]
-pub enum CoreError {
-    /// Configuration loading or validation failed.
-    #[error(transparent)]
-    Config(#[from] ConfigError),
-    /// Security validation or cryptographic operation failed.
-    #[error(transparent)]
-    Security(#[from] SecurityError),
-    /// GeoIP database open or lookup failed.
-    #[error(transparent)]
-    GeoIp(#[from] GeoIpError),
-    /// Post-quantum TLS policy or configuration error.
-    #[error(transparent)]
-    Tls(#[from] TlsError),
-    /// Structured logging initialization failed.
-    #[error(transparent)]
-    Logging(#[from] LoggingError),
-    /// Underlying I/O error.
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    /// JSON serialization or deserialization error.
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-}
-
 /// Errors produced when loading or validating runtime configuration.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ConfigError {
@@ -90,7 +64,7 @@ pub enum SecurityError {
 pub enum GeoIpError {
     /// Failed to open or decode a MaxMind database file.
     #[error("geoip database error: {0}")]
-    Database(#[from] maxminddb::MaxMindDBError),
+    Database(#[from] maxminddb::MaxMindDbError),
 }
 
 /// Errors produced by post-quantum TLS policy checks or `rustls` configuration builders.

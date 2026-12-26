@@ -21,29 +21,33 @@ use crate::routes::media_streams::sql_rows::{SqlArg, media_string, query_json_ro
 use crate::state::AppState;
 
 /// SQL expression computing a media item's display resolution (inheriting from descendants).
-pub const RECOVERED_RESOLUTION: &str = r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#;
+macro_rules! recovered_resolution {
+    () => {
+        r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#
+    };
+}
 
 /// SQL expression ranking display resolution (`5` = 4K down to `0` = unknown).
 pub const RECOVERED_QUALITY_RANK: &str = concat!(
     r#"CASE WHEN LOWER(COALESCE("#,
-    r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#,
+    recovered_resolution!(),
     r#",'')) LIKE '%4k%' OR COALESCE("#,
-    r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#,
+    recovered_resolution!(),
     r#",'' ) LIKE '%2160%' THEN 5 WHEN COALESCE("#,
-    r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#,
+    recovered_resolution!(),
     r#",'') LIKE '%1440%' THEN 4 WHEN COALESCE("#,
-    r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#,
+    recovered_resolution!(),
     r#",'') LIKE '%1080%' THEN 3 WHEN COALESCE("#,
-    r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#,
+    recovered_resolution!(),
     r#",'') LIKE '%720%' THEN 2 WHEN COALESCE("#,
-    r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#,
+    recovered_resolution!(),
     r#",'')<>'' THEN 1 ELSE 0 END"#
 );
 
 /// Standard item `SELECT` projection joining `catalog` with aggregated playback totals.
 pub const RECOVERED_ITEM_SELECT: &str = concat!(
     r#"SELECT m.*,COALESCE(a."plays",0) AS "plays",COALESCE(a."watchTimeMs",0) AS "watchTimeMs",a."lastPlayed",CASE WHEN a."plays">0 THEN 100.0*a."directPlays"/a."plays" ELSE NULL END AS "directPlayPercent","#,
-    r#"COALESCE(NULLIF(m."resolution",''),(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))"#,
+    recovered_resolution!(),
     r#" AS "displayResolution",(SELECT CASE WHEN SUM(c."durationMs")>0 THEN SUM(c."size")*8.0/SUM(c."durationMs") ELSE NULL END FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."type" IN ('Audio','Track') AND c."size">0 AND c."durationMs">0) AS "bitrateKbps" FROM catalog m LEFT JOIN agg a ON a."root"=m."id" "#
 );
 
@@ -113,26 +117,23 @@ pub async fn recovered_media_detail_base<S: BuildHasher>(
     id: &str,
 ) -> Result<(String, Vec<SqlArg>), Response> {
     let (mut base, base_args) = recovered_media_base(state, principal, headers, query).await?;
-    let prefix = concat!(
-        r#"WITH RECURSIVE links("parent","child") AS ("#,
-        "\n",
-        r#" SELECT p."id",c."id" FROM "Media" p JOIN "Media" c ON c."serverId"=p."serverId" AND c."parentId"=p."id""#,
-        "\n",
-        r#" UNION SELECT p."id",c."id" FROM "Media" p JOIN "Media" c ON c."serverId"=p."serverId" AND c."parentId"=p."jellyfinMediaId""#,
-        "\n",
-        r#" ), neighbors("source","target") AS (SELECT "parent","child" FROM links UNION SELECT "child","parent" FROM links), detail_scope("id") AS ("#,
-        "\n",
-        r#" SELECT "id" FROM "Media" WHERE "id"=? OR "jellyfinMediaId"=?"#,
-        "\n",
-        r#" UNION SELECT n."target" FROM detail_scope d JOIN neighbors n ON n."source"=d."id""#,
-        "\n",
-        r#" ), "#
-    );
+    // Walks only the relatives of the requested item. The server condition is
+    // repeated in each branch so that SQLite resolves every one with an index.
+    let prefix = r#"WITH RECURSIVE detail_scope("id") AS (
+ SELECT "id" FROM "Media" WHERE "id"=? OR "jellyfinMediaId"=?
+ UNION SELECT n."id" FROM detail_scope d JOIN "Media" m ON m."id"=d."id" JOIN "Media" n ON (n."serverId"=m."serverId" AND n."parentId"=m."id") OR (n."serverId"=m."serverId" AND n."parentId"=m."jellyfinMediaId") OR (n."serverId"=m."serverId" AND n."id"=m."parentId") OR (n."serverId"=m."serverId" AND n."jellyfinMediaId"=m."parentId")
+ ), "#;
     base = base.replacen("WITH RECURSIVE ", prefix, 1);
     base = base.replace(r#"m."isAvailable"=1"#, "1=1");
     base = base.replacen(
         r#"FROM "Media" m LEFT JOIN "Server" s ON s."id"=m."serverId" WHERE "#,
         r#"FROM "Media" m LEFT JOIN "Server" s ON s."id"=m."serverId" WHERE m."id" IN (SELECT "id" FROM detail_scope) AND "#,
+        1,
+    );
+
+    base = base.replacen(
+        r#"GROUP BY p."mediaId",p."serverId") x"#,
+        r#"AND p."mediaId" IN (SELECT "id" FROM catalog) GROUP BY p."mediaId",p."serverId") x"#,
         1,
     );
 
@@ -151,7 +152,6 @@ struct LibraryScopeParam {
 }
 
 /// Builds the `WHERE` predicate and bind arguments for `GET /api/media` filtering.
-#[allow(clippy::too_many_lines)]
 pub fn recovered_media_filters<S: BuildHasher>(
     driver: DatabaseDriver,
     query: &HashMap<String, String, S>,
@@ -217,36 +217,16 @@ pub fn recovered_media_filters<S: BuildHasher>(
             r#"LOWER(m."title") LIKE LOWER(?)"#.to_owned(),
             r#"LOWER(m."artist") LIKE LOWER(?)"#.to_owned(),
         ];
-        for column in ["directors", "actors", "studios"] {
-            if driver == DatabaseDriver::Postgres {
-                parts.push(format!(
-                    r#"EXISTS (SELECT 1 FROM unnest(m."{column}") term WHERE LOWER(term) LIKE LOWER(?))"#
-                ));
-            } else {
-                parts.push(format!(
-                    r#"EXISTS (SELECT 1 FROM json_each(m."{column}") term WHERE LOWER(term.value) LIKE LOWER(?))"#
-                ));
-            }
-        }
+        parts.extend(
+            ["directors", "actors", "studios"]
+                .map(|column| list_match_sql(driver, column, "LIKE LOWER(?)")),
+        );
+        args.extend(vec![SqlArg::Text(format!("%{text}%")); parts.len()]);
         clauses.push(format!("({})", parts.join(" OR ")));
-        let pattern = format!("%{text}%");
-        for _ in 0..5 {
-            args.push(SqlArg::Text(pattern.clone()));
-        }
     }
 
     if let Some(genre) = query.get("genre").filter(|s| !s.is_empty()) {
-        if driver == DatabaseDriver::Postgres {
-            clauses.push(
-                r#"EXISTS (SELECT 1 FROM unnest(m."genres") genre WHERE LOWER(genre)=LOWER(?))"#
-                    .to_owned(),
-            );
-        } else {
-            clauses.push(
-                r#"EXISTS (SELECT 1 FROM json_each(m."genres") genre WHERE LOWER(genre.value)=LOWER(?))"#
-                    .to_owned(),
-            );
-        }
+        clauses.push(list_match_sql(driver, "genres", "=LOWER(?)"));
         args.push(SqlArg::Text(genre.clone()));
     }
 
@@ -263,15 +243,34 @@ pub fn recovered_media_filters<S: BuildHasher>(
             clauses.push(format!("{RECOVERED_QUALITY_RANK}=?"));
             args.push(SqlArg::Int(rank));
         } else {
-            clauses.push(
-                r#"(LOWER(COALESCE(m."resolution",(SELECT c."resolution" FROM family f JOIN catalog c ON c."id"=f."member" WHERE f."root"=m."id" AND c."resolution" IS NOT NULL AND c."resolution"<>'' GROUP BY c."resolution" ORDER BY COUNT(*) DESC,c."resolution" LIMIT 1))) LIKE LOWER(?))"#.to_owned(),
-            );
+            clauses.push(format!("LOWER({}) LIKE LOWER(?)", recovered_resolution!()));
             args.push(SqlArg::Text(format!("%{resolution}%")));
         }
     }
 
     (clauses.join(" AND "), args)
 }
+
+/// Tests whether any lowercased entry of a text-list column satisfies `condition`.
+fn list_match_sql(driver: DatabaseDriver, column: &str, condition: &str) -> String {
+    match driver {
+        DatabaseDriver::Postgres => format!(
+            r#"EXISTS (SELECT 1 FROM unnest(m."{column}") term WHERE LOWER(term) {condition})"#
+        ),
+        DatabaseDriver::Sqlite => format!(
+            r#"EXISTS (SELECT 1 FROM json_each(m."{column}") term WHERE LOWER(term.value) {condition})"#
+        ),
+    }
+}
+
+/// Catalogue identifiers shared by every copy of the same work.
+const SHARED_PROVIDERS: [&str; 5] = [
+    "Imdb",
+    "Tmdb",
+    "Tvdb",
+    "MusicBrainzAlbum",
+    "MusicBrainzTrack",
+];
 
 /// Resolves all servers carrying the same work (matched by external provider IDs).
 ///
@@ -293,9 +292,20 @@ pub async fn media_availability(
         return Ok(Vec::new());
     };
     args.push(SqlArg::Text(media_string(item.get("type")).to_owned()));
+    args.push(SqlArg::Text(media_string(item.get("id")).to_owned()));
 
+    // Narrows the scan to rows mentioning a shared ID; exact matching stays below.
+    let mut candidates = r#"m."id"=?"#.to_owned();
+    for value in SHARED_PROVIDERS
+        .iter()
+        .filter_map(|provider| seed.get(*provider))
+        .filter(|value| !value.is_empty())
+    {
+        candidates.push_str(r#" OR m."providerIds" LIKE ?"#);
+        args.push(SqlArg::Text(format!("%{value}%")));
+    }
     let sql = format!(
-        r#"{base}SELECT m."id",m."serverId",m."server",m."providerIds" FROM catalog m WHERE m."type"=?"#
+        r#"{base}SELECT m."id",m."serverId",m."server",m."providerIds" FROM catalog m WHERE m."type"=? AND ({candidates})"#
     );
     let rows = query_json_rows(&state.db, &sql, &args).await?;
 
@@ -307,13 +317,7 @@ pub async fn media_availability(
         let mut matched = media_string(row.get("id")) == item_id;
         let ids: HashMap<String, String> =
             serde_json::from_str(media_string(row.get("providerIds"))).unwrap_or_default();
-        for provider in [
-            "Imdb",
-            "Tmdb",
-            "Tvdb",
-            "MusicBrainzAlbum",
-            "MusicBrainzTrack",
-        ] {
+        for provider in SHARED_PROVIDERS {
             if let Some(seed_val) = seed.get(provider).filter(|v| !v.is_empty())
                 && ids.get(provider).is_some_and(|v| v == seed_val)
             {

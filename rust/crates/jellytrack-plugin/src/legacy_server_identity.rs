@@ -10,17 +10,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use jellytrack_core::security::{
-    require_tls_upstream, validate_safe_server_url, validate_upstream_target,
-};
+use jellytrack_core::identity::{compact_uuid, normalize_id};
+use jellytrack_core::security::validate_safe_server_url;
 use jellytrack_db::Database;
+use jellytrack_jellyfin::http::{read_bounded_body, upstream_client};
 use serde::Deserialize;
-use tokio::net::lookup_host;
-use url::Url;
 
 use crate::catalogue::ServerInfo;
-use crate::notifications::build_server_http_client;
-use crate::payload::{is_compact_jellyfin_uuid, is_dashed_jellyfin_uuid, normalize_id};
 
 /// Maximum response body size accepted from `/System/Info/Public` (64 KiB).
 const MAX_PUBLIC_INFO_BYTES: usize = 64 * 1024;
@@ -101,7 +97,7 @@ pub async fn verify_legacy_server(
     scope: &str,
     remote_id: &str,
 ) -> Option<ServerInfo> {
-    if is_compact_jellyfin_uuid(scope) || is_dashed_jellyfin_uuid(scope) || remote_id.is_empty() {
+    if compact_uuid(scope).is_some() || remote_id.is_empty() {
         return None;
     }
 
@@ -109,12 +105,12 @@ pub async fn verify_legacy_server(
         r#"SELECT "jellyfinServerId","name","url" FROM "Server" WHERE "jellyfinServerId"=? AND "isActive"=TRUE"#,
     );
     let configured_row: Option<(String, String, String)> = match db {
-        Database::Sqlite(pool) => sqlx::query_as(&select_server_sql)
+        Database::Sqlite(pool) => sqlx::query_as(sqlx::AssertSqlSafe(&*select_server_sql))
             .bind(scope)
             .fetch_optional(pool)
             .await
             .ok()?,
-        Database::Postgres(pool) => sqlx::query_as(&select_server_sql)
+        Database::Postgres(pool) => sqlx::query_as(sqlx::AssertSqlSafe(&*select_server_sql))
             .bind(scope)
             .fetch_optional(pool)
             .await
@@ -166,17 +162,13 @@ pub async fn verify_legacy_server(
         return Some(configured);
     }
 
-    // Validate resolved IPs against SSRF & plaintext upstream policies before dialing.
-    if !validate_url_target(&parsed).await {
-        return None;
-    }
-
     let base_path = parsed.path().trim_end_matches('/');
     parsed.set_path(&format!("{base_path}/System/Info/Public"));
 
-    let client = build_server_http_client(PROBE_TIMEOUT).ok()?;
-    let response = client
-        .get(parsed.as_str())
+    let response = upstream_client(&parsed)
+        .ok()?
+        .get(parsed)
+        .timeout(PROBE_TIMEOUT)
         .header(http::header::ACCEPT, "application/json")
         .send()
         .await
@@ -185,7 +177,9 @@ pub async fn verify_legacy_server(
         return None;
     }
 
-    let body = read_bounded_body(response, MAX_PUBLIC_INFO_BYTES).await?;
+    let body = read_bounded_body(response, MAX_PUBLIC_INFO_BYTES)
+        .await
+        .ok()?;
     let info: PublicSystemInfo = serde_json::from_slice(&body).ok()?;
     let reported_id = info.id.as_deref()?.trim();
     if reported_id.is_empty() || normalize_id(reported_id) != cache_key.remote_id {
@@ -194,36 +188,4 @@ pub async fn verify_legacy_server(
 
     cache.insert(cache_key);
     Some(configured)
-}
-
-async fn validate_url_target(parsed: &Url) -> bool {
-    let Some(host) = parsed.host_str() else {
-        return false;
-    };
-    let Some(port) = parsed.port_or_known_default() else {
-        return false;
-    };
-    let clean_host = host.trim_matches(['[', ']']);
-    let Ok(addrs) = lookup_host((clean_host, port)).await else {
-        return false;
-    };
-    let ips: Vec<_> = addrs.map(|sock| sock.ip()).collect();
-    let plaintext = parsed.scheme().eq_ignore_ascii_case("http");
-    validate_upstream_target(clean_host, &ips, plaintext, require_tls_upstream()).is_ok()
-}
-
-async fn read_bounded_body(mut response: reqwest::Response, max_bytes: usize) -> Option<Vec<u8>> {
-    if let Some(len) = response.content_length()
-        && usize::try_from(len).is_ok_and(|n| n > max_bytes)
-    {
-        return None;
-    }
-    let mut buf = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if buf.len().saturating_add(chunk.len()) > max_bytes {
-            return None;
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    Some(buf)
 }

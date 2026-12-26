@@ -10,25 +10,24 @@ use std::time::Duration;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use jellytrack_auth::{
     Principal, UserError, delete_user as repo_delete_user, detect_duplicates,
     merge_users as repo_merge_users,
 };
-use jellytrack_core::security::validate_safe_server_url;
 use jellytrack_db::Database;
+use jellytrack_jellyfin::Client as JellyfinClient;
 use serde::Deserialize;
 use serde_json::json;
 use tracing::error;
 
 use crate::audit::record_audit;
-use crate::responses::{json_error, json_response};
+use crate::responses::{json_error, json_response, server_error};
 use crate::state::AppState;
 
 const MAX_SMALL_BODY: usize = 4_096;
 const USER_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_JELLYFIN_USERS_BODY: usize = 16 << 20;
 
 /// `GET /api/admin/users/duplicates` — detects same-server duplicate accounts.
 pub async fn get_user_duplicates(State(state): State<AppState>) -> Response {
@@ -52,7 +51,6 @@ pub async fn get_user_duplicates(State(state): State<AppState>) -> Response {
 pub async fn cleanup_orphan_sso_users(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
 ) -> Response {
     let sql = r#"DELETE FROM "User"
                  WHERE "jellyfinUserId" LIKE 'oidc-%'
@@ -84,8 +82,6 @@ pub async fn cleanup_orphan_sso_users(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "admin.users.cleanup_orphan_sso",
         None,
         Some(&details),
@@ -149,149 +145,50 @@ pub async fn merge_users(
     }
 }
 
-#[derive(Deserialize)]
-struct JellyfinRemoteUser {
-    #[serde(rename = "Id")]
-    id: String,
-}
-
 /// `POST /api/admin/users/sync-deleted` — prunes local users that no longer
 /// exist on their active Jellyfin servers.
-#[allow(clippy::too_many_lines)]
 pub async fn sync_deleted_users(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
 ) -> Response {
-    let sql = r#"SELECT "id", "url", "jellyfinApiKey" FROM "Server" WHERE "isActive" = TRUE"#;
-    let targets: Vec<(String, String, Option<String>)> = match &state.db {
-        Database::Sqlite(pool) => match sqlx::query_as(sql).fetch_all(pool).await {
-            Ok(rows) => rows,
-            Err(_) => {
-                return json_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Impossible de lire les serveurs.",
-                );
-            }
-        },
-        Database::Postgres(pool) => match sqlx::query_as(sql).fetch_all(pool).await {
-            Ok(rows) => rows,
-            Err(_) => {
-                return json_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Impossible de lire les serveurs.",
-                );
-            }
-        },
+    let sql = r#"SELECT "id", "url", COALESCE("jellyfinApiKey",'') FROM "Server" WHERE "isActive" = TRUE"#;
+    let targets: Result<Vec<(String, String, String)>, sqlx::Error> = match &state.db {
+        Database::Sqlite(pool) => sqlx::query_as(sql).fetch_all(pool).await,
+        Database::Postgres(pool) => sqlx::query_as(sql).fetch_all(pool).await,
+    };
+    let Ok(targets) = targets else {
+        return server_error("Impossible de lire les serveurs.");
     };
 
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(USER_SYNC_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()
-    else {
-        return json_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Impossible de contacter Jellyfin.",
-        );
-    };
-
-    let mut total_pruned: usize = 0;
-    let mut pruned_usernames: Vec<String> = Vec::new();
+    let mut pruned: Vec<String> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
-
-    for (srv_id, srv_url, api_key) in targets {
-        let Some(key) = api_key.as_deref().filter(|k| !k.is_empty()) else {
+    for (server_id, url, api_key) in targets {
+        // Servers without a key or with a forbidden address are not synchronized at all.
+        let Ok(client) = JellyfinClient::new(&url, &api_key) else {
             continue;
         };
-        let Ok(safe_url) = validate_safe_server_url(&srv_url) else {
+        let Some(remote_ids) = fetch_remote_user_ids(&client).await else {
+            skipped.push(server_id);
             continue;
         };
-        let endpoint = format!("{}/Users", safe_url.as_str().trim_end_matches('/'));
-        let resp = match client
-            .get(&endpoint)
-            .header("X-Emby-Token", key)
-            .send()
-            .await
-        {
-            Ok(resp) if resp.status() == reqwest::StatusCode::OK => resp,
-            _ => {
-                skipped.push(srv_id);
-                continue;
-            }
-        };
-
-        let Ok(bytes) = resp.bytes().await else {
-            skipped.push(srv_id);
-            continue;
-        };
-        if bytes.len() > MAX_JELLYFIN_USERS_BODY {
-            skipped.push(srv_id);
-            continue;
-        }
-        let Ok(j_users) = serde_json::from_slice::<Vec<JellyfinRemoteUser>>(&bytes) else {
-            skipped.push(srv_id);
-            continue;
-        };
-
-        let valid_ids: HashSet<String> = j_users
-            .into_iter()
-            .map(|u| u.id.replace('-', "").to_ascii_lowercase())
-            .filter(|id| !id.is_empty())
-            .collect();
-
-        // Jellyfin always has at least one account. Never wipe on an empty answer.
-        if valid_ids.is_empty() {
-            skipped.push(srv_id);
-            continue;
-        }
-
-        let local_sql = state.db.bind(
-            r#"SELECT "id", "jellyfinUserId", "username" FROM "User" WHERE "serverId"=? AND NOT "jellyfinUserId" LIKE 'oidc-%'"#,
-        );
-        let local_users: Vec<(String, String, String)> = match &state.db {
-            Database::Sqlite(pool) => sqlx::query_as(&local_sql)
-                .bind(&srv_id)
-                .fetch_all(pool)
-                .await
-                .unwrap_or_default(),
-            Database::Postgres(pool) => sqlx::query_as(&local_sql)
-                .bind(&srv_id)
-                .fetch_all(pool)
-                .await
-                .unwrap_or_default(),
-        };
-
-        let mut to_delete = Vec::new();
-        let mut names = Vec::new();
-        for (uid, juid, uname) in local_users {
-            let norm = juid.replace('-', "").to_ascii_lowercase();
-            if !valid_ids.contains(&norm) {
-                to_delete.push(uid);
-                names.push(uname);
+        match prune_server_users(&state.db, &server_id, &remote_ids).await {
+            Ok(names) => pruned.extend(names),
+            Err(err) => {
+                error!(server = %server_id, error = %err, "prune deleted Jellyfin users failed");
+                skipped.push(server_id);
             }
         }
-
-        if let Err(err) = delete_users_atomic(&state.db, &to_delete).await {
-            error!(server = %srv_id, error = %err, "prune deleted Jellyfin users failed");
-            skipped.push(srv_id);
-            continue;
-        }
-        total_pruned += to_delete.len();
-        pruned_usernames.extend(names);
     }
 
+    let total_pruned = pruned.len();
     let result = json!({
         "totalPruned": total_pruned,
-        "prunedUsers": pruned_usernames,
+        "prunedUsers": pruned,
         "skippedServers": skipped,
     });
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "USER_PRUNE_SYNC",
         None,
         Some(&result),
@@ -310,6 +207,57 @@ pub async fn sync_deleted_users(
     )
 }
 
+/// Lists the account IDs of a server, or `None` when the answer cannot be trusted:
+/// Jellyfin always has an account, so an empty list must never delete anyone.
+async fn fetch_remote_user_ids(client: &JellyfinClient) -> Option<HashSet<String>> {
+    let users = tokio::time::timeout(USER_SYNC_TIMEOUT, client.authentication_users())
+        .await
+        .ok()?
+        .ok()?;
+    let ids: HashSet<String> = users
+        .iter()
+        .map(|user| compact_id(&user.id))
+        .filter(|id| !id.is_empty())
+        .collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
+fn compact_id(id: &str) -> String {
+    id.replace('-', "").to_ascii_lowercase()
+}
+
+/// Deletes the accounts of `server_id` missing from `remote_ids` and returns their names.
+async fn prune_server_users(
+    db: &Database,
+    server_id: &str,
+    remote_ids: &HashSet<String>,
+) -> Result<Vec<String>, sqlx::Error> {
+    let sql = db.bind(
+        r#"SELECT "id", "jellyfinUserId", "username" FROM "User" WHERE "serverId"=? AND NOT "jellyfinUserId" LIKE 'oidc-%'"#,
+    );
+    let local_users: Vec<(String, String, String)> = match db {
+        Database::Sqlite(pool) => {
+            sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
+                .bind(server_id)
+                .fetch_all(pool)
+                .await?
+        }
+        Database::Postgres(pool) => {
+            sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
+                .bind(server_id)
+                .fetch_all(pool)
+                .await?
+        }
+    };
+    let (ids, names): (Vec<String>, Vec<String>) = local_users
+        .into_iter()
+        .filter(|(_, remote_id, _)| !remote_ids.contains(&compact_id(remote_id)))
+        .map(|(id, _, name)| (id, name))
+        .unzip();
+    delete_users_atomic(db, &ids).await?;
+    Ok(names)
+}
+
 async fn delete_users_atomic(db: &Database, ids: &[String]) -> Result<(), sqlx::Error> {
     if ids.is_empty() {
         return Ok(());
@@ -325,7 +273,10 @@ async fn delete_users_atomic(db: &Database, ids: &[String]) -> Result<(), sqlx::
             let mut tx = pool.begin().await?;
             for id in ids {
                 for q in &queries {
-                    sqlx::query(q).bind(id).execute(&mut *tx).await?;
+                    sqlx::query(sqlx::AssertSqlSafe(&**q))
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
                 }
             }
             tx.commit().await?;
@@ -334,7 +285,10 @@ async fn delete_users_atomic(db: &Database, ids: &[String]) -> Result<(), sqlx::
             let mut tx = pool.begin().await?;
             for id in ids {
                 for q in &queries {
-                    sqlx::query(q).bind(id).execute(&mut *tx).await?;
+                    sqlx::query(sqlx::AssertSqlSafe(&**q))
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
                 }
             }
             tx.commit().await?;
@@ -347,7 +301,6 @@ async fn delete_users_atomic(db: &Database, ids: &[String]) -> Result<(), sqlx::
 pub async fn delete_user(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
     AxumPath(user_id): AxumPath<String>,
 ) -> Response {
     if user_id.trim().is_empty() {
@@ -376,8 +329,6 @@ pub async fn delete_user(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "USER_DELETE",
         Some(&user_id),
         None,

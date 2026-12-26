@@ -23,7 +23,6 @@ async fn sqlite_open_creates_parent_dir_runs_migrations_and_enables_pragmas() {
     };
 
     let db = Database::open(&cfg).await.unwrap();
-    assert!(db.is_sqlite());
     assert_eq!(db.driver(), DatabaseDriver::Sqlite);
     assert!(db_path.exists());
 
@@ -50,7 +49,10 @@ async fn sqlite_open_creates_parent_dir_runs_migrations_and_enables_pragmas() {
     .await
     .unwrap();
     let version_nums: Vec<i64> = versions.iter().map(|(v, _)| *v).collect();
-    assert_eq!(version_nums, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(
+        version_nums,
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    );
     for (_, applied_at) in &versions {
         parse_time(applied_at).unwrap();
     }
@@ -85,6 +87,18 @@ async fn sqlite_open_creates_parent_dir_runs_migrations_and_enables_pragmas() {
         .await
         .unwrap();
     assert_eq!(mmap_size, 1_073_741_824);
+
+    let cache_size: i64 = sqlx::query_scalar("PRAGMA cache_size")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(cache_size, -8_000);
+
+    let temp_store: i64 = sqlx::query_scalar("PRAGMA temp_store")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(temp_store, 2); // MEMORY
 
     db.close().await;
 }
@@ -187,7 +201,7 @@ async fn list_and_contains_helpers_work_end_to_end_on_sqlite() {
         contains_fold(DatabaseDriver::Sqlite, r#""genres""#),
     );
     let bound = bind_query(&select_sql, DatabaseDriver::Sqlite);
-    let found: String = sqlx::query_scalar(&bound)
+    let found: String = sqlx::query_scalar(sqlx::AssertSqlSafe(&*bound))
         .bind(contains_pattern("100%_action"))
         .fetch_one(pool)
         .await
@@ -195,7 +209,7 @@ async fn list_and_contains_helpers_work_end_to_end_on_sqlite() {
     assert_eq!(found, genres);
 
     // Wildcard characters must be escaped literally, not match arbitrary characters.
-    let no_match: Option<String> = sqlx::query_scalar(&bound)
+    let no_match: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(&*bound))
         .bind(contains_pattern("100X_action"))
         .fetch_optional(pool)
         .await
@@ -210,7 +224,7 @@ async fn existing_database_upgrades_seamlessly_from_go_schema_migrations() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("existing_go.db");
 
-    // First open creates and applies all 10 migrations.
+    // First open creates and applies every migration.
     let db = Database::open_sqlite(&db_path).await.unwrap();
     db.close().await;
 
@@ -221,6 +235,6 @@ async fn existing_database_upgrades_seamlessly_from_go_schema_migrations() {
         .fetch_one(pool)
         .await
         .unwrap();
-    assert_eq!(count, 10);
+    assert_eq!(count, 13);
     reopened.close().await;
 }

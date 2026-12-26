@@ -3,40 +3,43 @@
 pub mod audit;
 pub mod compression;
 pub mod dashboard_cache;
+pub mod enrichment;
 pub mod filters;
 pub mod hardware;
 pub mod health;
 pub mod library_access;
 pub mod live_events;
 pub mod multiserver;
+pub mod newsletter_access;
 pub mod responses;
 pub mod routes;
 pub mod state;
 pub mod static_assets;
 
-use std::future::Future;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::extract::Request;
 use axum::http::StatusCode;
-use axum::middleware;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{any, get};
-use tokio::net::TcpListener;
-use tower_http::trace::TraceLayer;
+use tower_http::timeout::RequestBodyTimeoutLayer;
+use tracing::{error, info};
 
 use crate::compression::compress_api_middleware;
 use crate::responses::json_raw;
 use crate::state::{AppState, protect_admin};
-use crate::static_assets::{security_headers_middleware, spa_fallback};
+use crate::static_assets::{StaticAssets, security_headers_middleware, spa_fallback};
 
-/// Builds a minimal router exposing only `GET /api/health`.
-pub fn router() -> Router {
-    Router::new().route("/api/health", get(health::handler))
-}
+/// Longest pause tolerated between two chunks of a request body.
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Builds the complete JellyTrack HTTP router (auth, plugin, domain APIs, SSE,
 /// `/api/health`, SPA static assets, selective API gzip compression, and security headers).
 pub fn build_router(state: AppState) -> Router {
+    StaticAssets::global();
     let admin_core = protect_admin(
         Router::new()
             .route("/api/hardware", get(hardware::handler))
@@ -78,30 +81,26 @@ pub fn build_router(state: AppState) -> Router {
         .merge(private_api_not_found)
         .fallback(spa_fallback)
         .layer(middleware::from_fn(compress_api_middleware))
-        .layer(TraceLayer::new_for_http())
+        .layer(RequestBodyTimeoutLayer::new(BODY_READ_TIMEOUT))
+        .layer(middleware::from_fn(access_log_middleware))
         .layer(middleware::from_fn(security_headers_middleware))
 }
 
-/// Serves the minimal `/api/health` router on `listener` until `shutdown` resolves.
-pub async fn serve_with_shutdown<F>(listener: TcpListener, shutdown: F) -> std::io::Result<()>
-where
-    F: Future<Output = ()> + Send + 'static,
-{
-    serve_router_with_shutdown(listener, router(), shutdown).await
-}
-
-/// Serves an arbitrary Axum [`Router`] on `listener` until `shutdown` resolves.
-pub async fn serve_router_with_shutdown<F>(
-    listener: TcpListener,
-    app: Router,
-    shutdown: F,
-) -> std::io::Result<()>
-where
-    F: Future<Output = ()> + Send + 'static,
-{
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await
+/// Logs one line per request. Only the path is recorded: the query string of the
+/// OIDC callback carries an authorization code.
+async fn access_log_middleware(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let started = Instant::now();
+    let response = next.run(request).await;
+    let status = response.status().as_u16();
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if response.status().is_server_error() {
+        error!(%method, path, status, duration_ms, "request failed");
+    } else {
+        info!(%method, path, status, duration_ms, "request");
+    }
+    response
 }
 
 #[cfg(test)]
@@ -120,8 +119,11 @@ mod tests {
 
     use crate::build_router;
     use crate::health::HealthResponse;
-    use crate::router;
     use crate::state::AppState;
+
+    fn health_router() -> axum::Router {
+        axum::Router::new().route("/api/health", axum::routing::get(crate::health::handler))
+    }
 
     #[tokio::test]
     async fn health_endpoint_matches_go_contract() {
@@ -131,7 +133,7 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
 
-        let response = router().oneshot(request).await.unwrap();
+        let response = health_router().oneshot(request).await.unwrap();
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
@@ -156,7 +158,7 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
 
-        let response = router().oneshot(request).await.unwrap();
+        let response = health_router().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
@@ -194,7 +196,8 @@ mod tests {
             .to_str()
             .unwrap();
         assert!(csp.contains("script-src 'self';"));
-        assert!(!csp.contains("unsafe-eval"));
+        assert!(csp.contains("style-src 'self';"));
+        assert!(!csp.contains("unsafe-"));
 
         // 2. Unknown /api/* requires authentication
         let req_api = Request::builder()

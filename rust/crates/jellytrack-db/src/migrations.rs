@@ -5,6 +5,8 @@
 //! in the exact `"schema_migrations"` table used by the Go binary so existing
 //! databases open and upgrade seamlessly.
 
+use std::collections::HashSet;
+
 use include_dir::{Dir, include_dir};
 use jellytrack_core::config::DatabaseDriver;
 use sqlx::{PgPool, SqlitePool};
@@ -44,23 +46,26 @@ pub async fn migrate(db: &Database) -> DbResult<()> {
 }
 
 /// Applies all unapplied embedded SQLite migrations transactionally.
+///
+/// Loads all applied versions in a single `SELECT "version" FROM "schema_migrations"`
+/// query to minimize cold-start overhead on already-migrated databases.
 pub async fn migrate_sqlite(pool: &SqlitePool) -> DbResult<()> {
     sqlx::raw_sql(CREATE_SQLITE_SCHEMA_MIGRATIONS)
         .execute(pool)
         .await
         .map_err(|err| DbError::operation("prepare migration history", err))?;
 
+    let applied_versions: HashSet<i64> =
+        sqlx::query_scalar(r#"SELECT "version" FROM "schema_migrations""#)
+            .fetch_all(pool)
+            .await
+            .map_err(|err| DbError::operation("read applied migrations", err))?
+            .into_iter()
+            .collect();
+
     let migrations = load_embedded_migrations(DatabaseDriver::Sqlite)?;
     for migration in migrations {
-        let applied: i64 = sqlx::query_scalar(
-            r#"SELECT EXISTS (SELECT 1 FROM "schema_migrations" WHERE "version" = ?)"#,
-        )
-        .bind(migration.version)
-        .fetch_one(pool)
-        .await
-        .map_err(|err| DbError::operation(format!("check migration {}", migration.name), err))?;
-
-        if applied != 0 {
+        if applied_versions.contains(&migration.version) {
             continue;
         }
 
@@ -70,7 +75,7 @@ pub async fn migrate_sqlite(pool: &SqlitePool) -> DbResult<()> {
 
         for statement in split_sql_statements(migration.source) {
             let bound = bind_query(&statement, DatabaseDriver::Sqlite);
-            sqlx::raw_sql(&bound)
+            sqlx::raw_sql(sqlx::AssertSqlSafe(&*bound))
                 .execute(&mut *tx)
                 .await
                 .map_err(|err| DbError::MigrationSql {
@@ -97,27 +102,26 @@ pub async fn migrate_sqlite(pool: &SqlitePool) -> DbResult<()> {
 }
 
 /// Applies all unapplied embedded PostgreSQL migrations transactionally.
+///
+/// Loads all applied versions in a single `SELECT "version" FROM "schema_migrations"`
+/// query to minimize cold-start overhead on already-migrated databases.
 pub async fn migrate_postgres(pool: &PgPool) -> DbResult<()> {
     sqlx::raw_sql(CREATE_POSTGRES_SCHEMA_MIGRATIONS)
         .execute(pool)
         .await
         .map_err(|err| DbError::operation("prepare migration history", err))?;
 
+    let applied_versions: HashSet<i64> =
+        sqlx::query_scalar(r#"SELECT "version" FROM "schema_migrations""#)
+            .fetch_all(pool)
+            .await
+            .map_err(|err| DbError::operation("read applied migrations", err))?
+            .into_iter()
+            .collect();
+
     let migrations = load_embedded_migrations(DatabaseDriver::Postgres)?;
     for migration in migrations {
-        let check_query = bind_query(
-            r#"SELECT EXISTS (SELECT 1 FROM "schema_migrations" WHERE "version" = ?)"#,
-            DatabaseDriver::Postgres,
-        );
-        let applied: bool = sqlx::query_scalar(&check_query)
-            .bind(migration.version)
-            .fetch_one(pool)
-            .await
-            .map_err(|err| {
-                DbError::operation(format!("check migration {}", migration.name), err)
-            })?;
-
-        if applied {
+        if applied_versions.contains(&migration.version) {
             continue;
         }
 
@@ -127,7 +131,7 @@ pub async fn migrate_postgres(pool: &PgPool) -> DbResult<()> {
 
         for statement in split_sql_statements(migration.source) {
             let bound = bind_query(&statement, DatabaseDriver::Postgres);
-            sqlx::raw_sql(&bound)
+            sqlx::raw_sql(sqlx::AssertSqlSafe(&*bound))
                 .execute(&mut *tx)
                 .await
                 .map_err(|err| DbError::MigrationSql {
@@ -141,7 +145,7 @@ pub async fn migrate_postgres(pool: &PgPool) -> DbResult<()> {
             r#"INSERT INTO "schema_migrations" ("version") VALUES (?)"#,
             DatabaseDriver::Postgres,
         );
-        sqlx::query(&insert_query)
+        sqlx::query(sqlx::AssertSqlSafe(&*insert_query))
             .bind(migration.version)
             .execute(&mut *tx)
             .await
@@ -331,7 +335,10 @@ mod tests {
     fn embedded_migrations_match_between_sqlite_and_postgres() {
         let sqlite_versions = embedded_migration_versions(DatabaseDriver::Sqlite).unwrap();
         let postgres_versions = embedded_migration_versions(DatabaseDriver::Postgres).unwrap();
-        assert_eq!(sqlite_versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(
+            sqlite_versions,
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        );
         assert_eq!(postgres_versions, sqlite_versions);
     }
 }

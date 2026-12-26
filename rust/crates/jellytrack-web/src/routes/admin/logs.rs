@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 use axum::Extension;
 use axum::extract::State;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, SecondsFormat, Utc};
 use jellytrack_auth::Principal;
 use jellytrack_core::logging::{LogItem, compact_json_string, normalize_log_pagination};
-use jellytrack_db::Database;
+use jellytrack_db::{Database, api_time};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -60,7 +60,9 @@ pub async fn get_system_logs(State(state): State<AppState>, uri: Uri) -> Respons
     let query = query_map(&uri);
     let log_dir = log_directory();
 
-    let Ok((files, total_size)) = recovery_log_files(&log_dir) else {
+    // Counting lines reads every archive in full.
+    let listing = tokio::task::spawn_blocking(move || recovery_log_files(&log_dir)).await;
+    let Ok(Ok((files, total_size))) = listing else {
         return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Impossible de lire les fichiers de journaux.",
@@ -99,11 +101,9 @@ pub async fn get_system_logs(State(state): State<AppState>, uri: Uri) -> Respons
 
 /// `DELETE /api/logs/system` — deletes a single archived log file (`?file=...`)
 /// or truncates/removes all logs and clears `AdminAuditLog`.
-#[allow(clippy::too_many_lines)]
 pub async fn clear_system_logs(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
     uri: Uri,
 ) -> Response {
     let query = query_map(&uri);
@@ -123,7 +123,7 @@ pub async fn clear_system_logs(
                 "Fichier de journal invalide ou actif.",
             );
         }
-        if std::fs::remove_file(&path).is_err() {
+        if tokio::fs::remove_file(&path).await.is_err() {
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Impossible de supprimer le fichier de journal.",
@@ -132,8 +132,6 @@ pub async fn clear_system_logs(
         record_audit(
             &state,
             principal.as_ref().map(|Extension(p)| p),
-            &headers,
-            None,
             "Delete Log File",
             Some(file_param),
             None,
@@ -148,47 +146,12 @@ pub async fn clear_system_logs(
         );
     }
 
-    match std::fs::read_dir(&log_dir) {
-        Ok(entries) => {
-            for entry in entries.flatten() {
-                let Ok(file_type) = entry.file_type() else {
-                    continue;
-                };
-                if !file_type.is_file() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !Path::new(&name)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
-                {
-                    continue;
-                }
-                let path = entry.path();
-                let res = if name == ACTIVE_LOG_FILE {
-                    std::fs::OpenOptions::new()
-                        .write(true)
-                        .truncate(true)
-                        .open(&path)
-                        .map(|_| ())
-                } else {
-                    std::fs::remove_file(&path)
-                };
-                if res.is_err() {
-                    return json_error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Impossible de réinitialiser un fichier de journal.",
-                    );
-                }
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => {
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Impossible de lire les journaux.",
-            );
-        }
+    let cleared = tokio::task::spawn_blocking(move || clear_log_files(&log_dir)).await;
+    if !matches!(cleared, Ok(Ok(()))) {
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Impossible de réinitialiser un fichier de journal.",
+        );
     }
 
     if clear_system_audit_logs(&state.db).await.is_err() {
@@ -202,8 +165,6 @@ pub async fn clear_system_logs(
     record_audit(
         &state,
         principal.as_ref().map(|Extension(p)| p),
-        &headers,
-        None,
         "logs.cleared",
         None,
         None,
@@ -265,10 +226,7 @@ fn recovery_log_files(directory: &Path) -> io::Result<(Vec<LogFileMetadata>, u64
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !Path::new(&name)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
-        {
+        if !is_log_file(Path::new(&name)) {
             continue;
         }
         let meta = entry.metadata()?;
@@ -314,6 +272,36 @@ fn recovery_log_files(directory: &Path) -> io::Result<(Vec<LogFileMetadata>, u64
     Ok((files, total))
 }
 
+/// Empties the active log file and deletes the archives.
+fn clear_log_files(directory: &Path) -> io::Result<()> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type()?.is_file() || !is_log_file(&path) {
+            continue;
+        }
+        if entry.file_name() == ACTIVE_LOG_FILE {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn is_log_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
+}
+
 fn format_log_size(size: u64) -> String {
     #[allow(clippy::cast_precision_loss)]
     if size >= 1024 * 1024 {
@@ -333,9 +321,7 @@ fn recovery_log_path(directory: &Path, filename: &str) -> io::Result<PathBuf> {
         || filename.contains('\n')
         || filename == "."
         || filename == ".."
-        || !Path::new(filename)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("log"));
+        || !is_log_file(Path::new(filename));
     if invalid {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -418,19 +404,19 @@ async fn fetch_system_audit_logs(
     let count_sql = if has_action {
         db.bind(r#"SELECT COUNT(*) FROM "AdminAuditLog" WHERE "action" = ?"#)
     } else {
-        r#"SELECT COUNT(*) FROM "AdminAuditLog""#.to_owned()
+        r#"SELECT COUNT(*) FROM "AdminAuditLog""#.into()
     };
 
     let total: i64 = match db {
         Database::Sqlite(pool) => {
-            let mut q = sqlx::query_scalar(&count_sql);
+            let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(&*count_sql));
             if has_action {
                 q = q.bind(action_filter);
             }
             q.fetch_one(pool).await?
         }
         Database::Postgres(pool) => {
-            let mut q = sqlx::query_scalar(&count_sql);
+            let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(&*count_sql));
             if has_action {
                 q = q.bind(action_filter);
             }
@@ -450,14 +436,14 @@ async fn fetch_system_audit_logs(
 
     let rows: Vec<SystemAuditRow> = match db {
         Database::Sqlite(pool) => {
-            let mut q = sqlx::query_as(&list_sql);
+            let mut q = sqlx::query_as(sqlx::AssertSqlSafe(&*list_sql));
             if has_action {
                 q = q.bind(action_filter);
             }
             q.bind(limit).bind(offset).fetch_all(pool).await?
         }
         Database::Postgres(pool) => {
-            let mut q = sqlx::query_as(&list_sql);
+            let mut q = sqlx::query_as(sqlx::AssertSqlSafe(&*list_sql));
             if has_action {
                 q = q.bind(action_filter);
             }
@@ -475,7 +461,7 @@ async fn fetch_system_audit_logs(
                 target,
                 ip,
                 details: details.map(|d| compact_json_string(&d)),
-                created_at,
+                created_at: api_time(created_at),
             },
         )
         .collect();
@@ -494,4 +480,27 @@ async fn clear_system_audit_logs(db: &Database) -> Result<(), sqlx::Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_logs_empties_the_active_file_and_keeps_other_files() {
+        let dir = std::env::temp_dir().join(format!("jellytrack-logs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [ACTIVE_LOG_FILE, "jellytrack-2026-01-01.log", "notes.txt"] {
+            std::fs::write(dir.join(name), "one\ntwo").unwrap();
+        }
+        let (files, total) = recovery_log_files(&dir).unwrap();
+        assert_eq!((files.len(), total, files[0].line_count), (2, 14, 2));
+
+        clear_log_files(&dir).unwrap();
+
+        assert_eq!(std::fs::read(dir.join(ACTIVE_LOG_FILE)).unwrap(), b"");
+        assert!(!dir.join("jellytrack-2026-01-01.log").exists());
+        assert!(dir.join("notes.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

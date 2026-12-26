@@ -2,8 +2,7 @@
 //!
 //! Mirrors Go's `internal/api/audit.go`.
 
-use axum::http::HeaderMap;
-use jellytrack_auth::{Principal, client_ip_from_headers, log_audit};
+use jellytrack_auth::{Principal, log_audit};
 use serde_json::Value;
 use tracing::warn;
 
@@ -11,13 +10,11 @@ use crate::state::AppState;
 
 /// Records an administrative audit entry for an HTTP request.
 ///
-/// Mirrors Go's `Handler.audit(r, action, target, details)` by running the
-/// database write cleanly even if the client disconnects shortly after.
+/// Mirrors Go's `Handler.audit(r, action, target, details)`. A failed write is
+/// logged and never fails the action itself.
 pub async fn record_audit(
     state: &AppState,
     principal: Option<&Principal>,
-    headers: &HeaderMap,
-    remote_addr: Option<&str>,
     action: &str,
     target: Option<&str>,
     details: Option<&Value>,
@@ -29,8 +26,9 @@ pub async fn record_audit(
         .map(|p| p.username.as_str())
         .filter(|s| !s.is_empty());
     let target_opt = target.filter(|s| !s.is_empty());
-    let ip = client_ip_from_headers(remote_addr.unwrap_or_default(), headers);
-    let ip_opt = (!ip.is_empty()).then_some(ip.as_str());
+    let ip_opt = principal
+        .map(|p| p.client_ip.as_str())
+        .filter(|s| !s.is_empty());
 
     if let Err(err) = log_audit(
         &state.db,

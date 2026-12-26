@@ -11,12 +11,11 @@ use std::time::Duration;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::header::HOST;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
-use jellytrack_auth::{Principal, same_origin};
+use jellytrack_auth::Principal;
 use jellytrack_core::config::DatabaseDriver;
-use jellytrack_jellyfin::media::{library_name_sql, parent_match_sql};
+use jellytrack_db::media::{library_name_sql, parent_match_sql};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
@@ -81,20 +80,11 @@ fn cleanup_eligible_sql() -> String {
 }
 
 /// `POST /api/admin/cleanup-unassigned-history`
-#[allow(clippy::too_many_lines)]
 pub async fn cleanup_unassigned_history(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let host = headers
-        .get(HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if !same_origin(&headers, host, "") {
-        return json_error(StatusCode::FORBIDDEN, "Origine refusée.");
-    }
     let Some(pool) = state.db.as_sqlite() else {
         return json_error(
             StatusCode::BAD_REQUEST,
@@ -173,8 +163,6 @@ pub async fn cleanup_unassigned_history(
         record_audit(
             &state,
             principal.as_ref().map(|Extension(p)| p),
-            &headers,
-            None,
             "history.unassigned_cleanup",
             None,
             Some(&audit_details),
@@ -215,7 +203,7 @@ async fn plan_unassigned_cleanup(pool: &SqlitePool) -> Result<UnassignedCleanupP
            ORDER BY m."id""#
     );
 
-    let rows: Vec<UnassignedPlanRow> = sqlx::query_as(&query)
+    let rows: Vec<UnassignedPlanRow> = sqlx::query_as(sqlx::AssertSqlSafe(&*query))
         .fetch_all(pool)
         .await
         .map_err(|e| e.to_string())?;
@@ -267,7 +255,7 @@ async fn apply_unassigned_cleanup(
     let eligible_sql = cleanup_eligible_sql();
 
     for id in &plan.ids {
-        let found: Option<String> = sqlx::query_scalar(&eligible_sql)
+        let found: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(&*eligible_sql))
             .bind(id)
             .fetch_optional(&mut *tx)
             .await
@@ -342,7 +330,7 @@ async fn cleanup_deletion_order(
                JOIN "Media" child ON parent."serverId"=child."serverId" AND {match_sql}
                WHERE parent."id" IN ({marks})"#
         );
-        let mut q = sqlx::query_as::<_, (String, String)>(&sql);
+        let mut q = sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(&*sql));
         for id in chunk {
             q = q.bind(id);
         }

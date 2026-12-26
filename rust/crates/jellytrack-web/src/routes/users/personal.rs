@@ -9,17 +9,18 @@ use std::time::Duration;
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use axum::response::Response;
-use jellytrack_auth::{AuthenticatedPrincipal, Principal, linked_accounts, same_jellyfin_id};
+use jellytrack_auth::{AuthenticatedPrincipal, Principal, linked_accounts};
+use jellytrack_core::provider::ProviderCredentials;
 use jellytrack_db::Database;
-use jellytrack_jellyfin::{Client as JellyfinClient, SyncTarget, sync_one};
+use jellytrack_jellyfin::{ProviderRegistry, SyncTarget, sync_one};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::library_access::{SqlFilterClause, library_access_clause_fresh};
+use crate::library_access::{SqlFilterClause, library_access_clause_fresh, verified_user_access};
 use crate::responses::{json_error, json_response, query_map};
-use crate::routes::users::wrapped::{
-    personal_wrapped_available, private_no_store, wrapped_accounts,
+use crate::routes::analytics_history::wrapped::{
+    WrappedTarget, personal_wrapped_available, private_no_store, wrapped_accounts,
 };
 use crate::state::AppState;
 
@@ -115,18 +116,22 @@ pub async fn personal_wrapped(
         }));
     }
 
-    let combined_scope = clauses.join(" OR ");
+    let combined_scope = SqlFilterClause {
+        clause: clauses.join(" OR "),
+        args,
+    };
     private_no_store(
         wrapped_accounts(
             &state,
             &query,
-            "me",
-            &principal.username,
-            "",
-            "",
+            WrappedTarget {
+                uid: "me",
+                username: &principal.username,
+                jellyfin_user_id: "",
+                server_id: "",
+            },
             &combined_scope,
-            &args,
-            Some(included),
+            Some(Value::Array(included)),
         )
         .await,
     )
@@ -155,13 +160,13 @@ pub async fn own_server(
 
     let rows_res: Result<Vec<OwnServerStatsRow>, sqlx::Error> = match &state.db {
         Database::Sqlite(pool) => {
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
                 .bind(&target.server_id)
                 .fetch_all(pool)
                 .await
         }
         Database::Postgres(pool) => {
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
                 .bind(&target.server_id)
                 .fetch_all(pool)
                 .await
@@ -224,16 +229,16 @@ async fn verify_own_server_admin(
     }
 
     let sql = state.db.bind(
-        r#"SELECT "id", "jellyfinServerId", "name", "url", COALESCE("jellyfinApiKey", '') FROM "Server" WHERE "id"=? AND "isActive"=TRUE"#,
+        r#"SELECT "provider", "id", "jellyfinServerId", "name", "url", COALESCE("jellyfinApiKey", '') FROM "Server" WHERE "id"=? AND "isActive"=TRUE"#,
     );
-    let row: Option<(String, String, String, String, String)> = match &state.db {
-        Database::Sqlite(pool) => sqlx::query_as(&sql)
+    let row: Option<(String, String, String, String, String, String)> = match &state.db {
+        Database::Sqlite(pool) => sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
             .bind(&principal.auth_server_id)
             .fetch_optional(pool)
             .await
             .ok()
             .flatten(),
-        Database::Postgres(pool) => sqlx::query_as(&sql)
+        Database::Postgres(pool) => sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
             .bind(&principal.auth_server_id)
             .fetch_optional(pool)
             .await
@@ -241,28 +246,24 @@ async fn verify_own_server_admin(
             .flatten(),
     };
 
-    let Some((id, jid, name, address, key)) = row else {
+    let Some((kind, id, jid, name, address, key)) = row else {
         return Err(json_error(StatusCode::NOT_FOUND, "Serveur indisponible."));
     };
 
-    let Ok(client) = JellyfinClient::new(&address, &key) else {
+    let credentials = ProviderCredentials {
+        base_url: address.clone(),
+        api_key: key.clone(),
+    };
+    let Some(provider) = kind
+        .parse()
+        .ok()
+        .and_then(|kind| ProviderRegistry::open(kind, &credentials).ok())
+    else {
         return Err(json_error(StatusCode::FORBIDDEN, "Droits invérifiables."));
     };
 
-    let Ok(current) = client
-        .authentication_user(&principal.jellyfin_user_id)
-        .await
-    else {
-        return Err(json_error(
-            StatusCode::FORBIDDEN,
-            "Droits administrateur révoqués ou invérifiables.",
-        ));
-    };
-
-    if current.policy.is_disabled
-        || !current.policy.is_administrator
-        || !same_jellyfin_id(&current.id, &principal.jellyfin_user_id)
-    {
+    let access = verified_user_access(&*provider, &principal.jellyfin_user_id).await;
+    if !access.is_some_and(|access| access.administrator) {
         return Err(json_error(
             StatusCode::FORBIDDEN,
             "Droits administrateur révoqués ou invérifiables.",

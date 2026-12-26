@@ -7,8 +7,20 @@
 use std::net::{IpAddr, SocketAddr};
 
 use ipnet::{IpNet, Ipv6Net};
+use rustls::NamedGroup;
 
 use crate::security::unmap_ip;
+
+/// Transport facts about a request, inserted by the server as a request extension.
+#[derive(Debug, Clone, Default)]
+pub struct PeerInfo {
+    /// Immediate TCP peer address (`ip:port` or `ip`); empty when unknown.
+    pub remote_addr: String,
+    /// Whether the request arrived directly over TLS.
+    pub is_tls: bool,
+    /// Key exchange group negotiated by native TLS.
+    pub tls_group: Option<NamedGroup>,
+}
 
 /// Resolves the client IP using the current process environment.
 ///

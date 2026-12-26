@@ -31,16 +31,14 @@ jellytrack-web = { path = "crates/jellytrack-web" }
 # Async runtime & HTTP
 tokio = { version = "1", features = ["full"] }
 tokio-stream = "0.1"
-futures-core = "0.3"
 axum = "0.8"
 http = "1"
 hyper = { version = "1", features = ["http1", "http2", "server"] }
-hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "server-graceful", "service"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["compression-gzip", "trace", "cors"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tower-http = { version = "0.7", features = ["timeout"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 rustls = "0.23"
-rustls-pemfile = "2"
 tokio-rustls = "0.26"
 
 # Serialization & Errors
@@ -53,7 +51,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Database
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "chrono", "uuid"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite-bundled", "postgres", "chrono", "json"] }
 
 # Date/time, identifiers, networking, geo & text
 chrono = { version = "0.4", features = ["serde"] }
@@ -61,23 +59,23 @@ chrono-tz = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
 ipnet = "2"
-maxminddb = "0.25"
+maxminddb = "0.34"
 regex = "1"
 unicode-normalization = "0.1"
 
 # Cryptography, auth & archives
-bcrypt = "0.17"
-scrypt = "0.11"
-jsonwebtoken = "9"
-rsa = "0.9"
-aes-gcm = "0.10"
-sha2 = "0.10"
-hmac = "0.12"
-rand = "0.9"
-base64 = "0.22"
+bcrypt = "0.19"
+scrypt = "0.12"
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
+rsa = "0.10"
+aes-gcm = "0.11"
+sha2 = "0.11"
+hmac = "0.13"
+rand = "0.10"
+base64 = "0.23"
 hex = "0.4"
 flate2 = "1"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Embedding, CLI, environment & testing
 include_dir = "0.7"
@@ -85,8 +83,14 @@ clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"
 tempfile = "3"
 
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [workspace.lints.cargo]
-unused_dependencies = "allow"
+unused_dependencies = "warn"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

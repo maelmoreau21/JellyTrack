@@ -65,7 +65,7 @@ async fn backup_export_and_restore_roundtrip() {
         .await
         .unwrap();
 
-    let mode = restore_backup_buffer(&test_db, &zip_bytes, 10 * 1024 * 1024)
+    let mode = restore_backup_buffer(&test_db, zip_bytes, 10 * 1024 * 1024)
         .await
         .unwrap();
     assert_eq!(mode, RestoreMode::Zip);
@@ -125,7 +125,7 @@ async fn legacy_v2_zip_restoration_populates_all_tables() {
 
     let archive =
         build_zip(&[("database.json", db_json), ("settings.json", settings_json)]).unwrap();
-    let mode = restore_backup_buffer(&test_db, &archive, 10 * 1024 * 1024)
+    let mode = restore_backup_buffer(&test_db, archive, 10 * 1024 * 1024)
         .await
         .unwrap();
     assert_eq!(mode, RestoreMode::Zip);
@@ -173,7 +173,7 @@ async fn zip_slip_and_zip_bomb_are_rejected() {
     let test_db = TestDatabase::sqlite_memory().await.unwrap();
 
     let evil_zip = build_zip(&[("../../evil.json", b"{}")]).unwrap();
-    let err = restore_backup_buffer(&test_db, &evil_zip, 10 * 1024 * 1024)
+    let err = restore_backup_buffer(&test_db, evil_zip, 10 * 1024 * 1024)
         .await
         .unwrap_err();
     assert!(matches!(err, BackupError::PathTraversal(_)));
@@ -183,7 +183,7 @@ async fn zip_slip_and_zip_bomb_are_rejected() {
         "a".repeat(2048)
     );
     let bomb_zip = build_zip(&[("settings.json", big_payload.as_bytes())]).unwrap();
-    let err = restore_backup_buffer(&test_db, &bomb_zip, 512)
+    let err = restore_backup_buffer(&test_db, bomb_zip, 512)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -216,13 +216,13 @@ async fn standard_backup_redacts_secrets_and_encrypted_backup_restores_all_field
     let mut archive = ZipArchive::new(Cursor::new(&standard)).unwrap();
     for idx in 0..archive.len() {
         let mut entry = archive.by_index(idx).unwrap();
-        assert_ne!(entry.name(), "database.sql");
+        assert_ne!(entry.name().unwrap(), "database.sql");
         let mut content = Vec::new();
         entry.read_to_end(&mut content).unwrap();
         assert!(
             !content.windows(8).any(|w| w == b"private-"),
             "plaintext export leaked secret in {}",
-            entry.name()
+            entry.name().unwrap()
         );
     }
 
@@ -242,7 +242,7 @@ async fn standard_backup_redacts_secrets_and_encrypted_backup_restores_all_field
 
     let mode = restore_backup_buffer_with_keys(
         &target,
-        &encrypted,
+        encrypted.clone(),
         DEFAULT_MAX_BACKUP_IMPORT_BYTES,
         Some(&ring),
     )
@@ -288,7 +288,7 @@ async fn standard_backup_redacts_secrets_and_encrypted_backup_restores_all_field
     tampered[last] ^= 1;
     let err = restore_backup_buffer_with_keys(
         &target,
-        &tampered,
+        tampered,
         DEFAULT_MAX_BACKUP_IMPORT_BYTES,
         Some(&ring),
     )
@@ -391,13 +391,9 @@ async fn settings_backup_preserves_sections_and_omitted_secrets() {
     // Restore settings-only into a fresh DB.
     let target = TestDatabase::sqlite_temp().await.unwrap();
     let settings_payload = serde_json::json!({ "settings": exported }).to_string();
-    restore_backup_buffer(
-        &target,
-        settings_payload.as_bytes(),
-        DEFAULT_MAX_BACKUP_IMPORT_BYTES,
-    )
-    .await
-    .unwrap();
+    restore_backup_buffer(&target, settings_payload, DEFAULT_MAX_BACKUP_IMPORT_BYTES)
+        .await
+        .unwrap();
 
     let restored = export_global_settings(&target).await.unwrap();
     for key in [

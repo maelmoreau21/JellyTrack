@@ -9,12 +9,13 @@ use jellytrack_core::config::{Config, DatabaseDriver};
 use jellytrack_core::pqtls;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::{Executor as _, PgPool, SqlitePool};
+use sqlx::{Connection as _, Executor as _, PgPool, SqlitePool};
 use url::Url;
 
 use crate::error::{DbError, DbResult};
 use crate::migrations;
 use crate::pool::Database;
+use crate::postgres_tls;
 
 /// Maximum SQLite pool connections (matches Go `SetMaxOpenConns(4)`).
 pub const SQLITE_MAX_CONNECTIONS: u32 = 4;
@@ -22,6 +23,13 @@ pub const SQLITE_MAX_CONNECTIONS: u32 = 4;
 pub const SQLITE_BUSY_TIMEOUT_MS: u64 = 5_000;
 /// SQLite `mmap_size` in bytes (1 GiB, matches Go `mmap_size(1073741824)`).
 pub const SQLITE_MMAP_SIZE_BYTES: &str = "1073741824";
+/// SQLite `cache_size` PRAGMA: 8 MiB per connection. Reads already come from the
+/// memory-mapped file, so a larger private cache only costs RAM.
+pub const SQLITE_CACHE_SIZE_PRAGMA: &str = "-8000";
+/// SQLite `temp_store` PRAGMA (`MEMORY` avoids disk spill for CTEs/GROUP BY).
+pub const SQLITE_TEMP_STORE_PRAGMA: &str = "MEMORY";
+/// Prepared statement cache capacity per SQLite connection.
+pub const SQLITE_STATEMENT_CACHE_CAPACITY: usize = 256;
 
 /// Maximum PostgreSQL pool connections (matches Go `SetMaxOpenConns(5)`).
 pub const POSTGRES_MAX_CONNECTIONS: u32 = 5;
@@ -29,6 +37,9 @@ pub const POSTGRES_MAX_CONNECTIONS: u32 = 5;
 pub const POSTGRES_MIN_CONNECTIONS: u32 = 2;
 /// Maximum PostgreSQL connection lifetime (matches Go `5 * time.Minute`).
 pub const POSTGRES_MAX_LIFETIME: Duration = Duration::from_mins(5);
+
+/// Idle time after which a pooled PostgreSQL connection is checked before use.
+const POSTGRES_IDLE_CHECK: Duration = Duration::from_secs(1);
 
 /// Connectivity check timeout (matches Go `10 * time.Second`).
 pub const PING_TIMEOUT: Duration = Duration::from_secs(10);
@@ -58,7 +69,10 @@ pub async fn open_sqlite_memory() -> DbResult<Database> {
         .in_memory(true)
         .busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))
         .synchronous(SqliteSynchronous::Normal)
-        .foreign_keys(true);
+        .foreign_keys(true)
+        .pragma("cache_size", SQLITE_CACHE_SIZE_PRAGMA)
+        .pragma("temp_store", SQLITE_TEMP_STORE_PRAGMA)
+        .statement_cache_capacity(SQLITE_STATEMENT_CACHE_CAPACITY);
 
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
@@ -100,9 +114,11 @@ async fn initialize_database(db: &Database) -> DbResult<()> {
     Ok(())
 }
 
-/// Builds SQLite connect options with JellyTrack's standard PRAGMAs:
+/// Builds SQLite connect options with JellyTrack's tuned PRAGMAs:
 /// `create_if_missing(true)`, `journal_mode=WAL`, `busy_timeout=5000ms`,
-/// `synchronous=NORMAL`, `foreign_keys=ON`, `mmap_size=1073741824`.
+/// `synchronous=NORMAL`, `foreign_keys=ON`, `mmap_size=1073741824`,
+/// `cache_size=-8000` (8 MiB), `temp_store=MEMORY`, and
+/// `statement_cache_capacity(256)`.
 pub fn sqlite_connect_options(path: &Path) -> SqliteConnectOptions {
     SqliteConnectOptions::new()
         .filename(path)
@@ -112,6 +128,9 @@ pub fn sqlite_connect_options(path: &Path) -> SqliteConnectOptions {
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
         .pragma("mmap_size", SQLITE_MMAP_SIZE_BYTES)
+        .pragma("cache_size", SQLITE_CACHE_SIZE_PRAGMA)
+        .pragma("temp_store", SQLITE_TEMP_STORE_PRAGMA)
+        .statement_cache_capacity(SQLITE_STATEMENT_CACHE_CAPACITY)
 }
 
 /// Opens a SQLite connection pool without running migrations or `optimize()`.
@@ -128,22 +147,18 @@ pub(crate) async fn open_sqlite_pool(path: &Path, max_connections: u32) -> DbRes
     SqlitePoolOptions::new()
         .max_connections(max_connections)
         .acquire_timeout(PING_TIMEOUT)
+        // A local file needs no liveness check, and recycling a connection would
+        // throw away its page and prepared-statement caches.
+        .test_before_acquire(false)
+        .idle_timeout(None)
+        .max_lifetime(None)
         .connect_with(options)
         .await
         .map_err(|err| DbError::operation("open sqlite database", err))
 }
 
-/// Builds PostgreSQL connect options with `timezone=UTC` and logs TLS warnings
-/// matching Go's `internal/database/postgres_tls.go`.
-///
-/// # Post-Quantum TLS Note
-/// `sqlx` (with `tls-rustls`) establishes TLS 1.3 connections using the
-/// process-wide `rustls::crypto::CryptoProvider` (`aws-lc-rs`, which supports
-/// hybrid `X25519MLKEM768`). Unlike Go's `pgx.ConnConfig.TLSConfig`, `sqlx`
-/// does not expose a per-connection `VerifyConnection` callback on
-/// `PgConnectOptions`; callers requiring strict hybrid ML-KEM verification
-/// should configure the process `CryptoProvider` via `jellytrack_core::pqtls`
-/// and use `sslmode=verify-full` (or `sslmode=require`) on the PostgreSQL DSN.
+/// Builds PostgreSQL connect options with `timezone=UTC` and warns when `sslmode`
+/// permits plaintext, matching Go's `internal/database/postgres_tls.go`.
 pub fn postgres_connect_options(dsn: &str) -> DbResult<PgConnectOptions> {
     let options = PgConnectOptions::from_str(dsn)
         .map_err(|err| DbError::operation("parse PostgreSQL connection URL", err))?;
@@ -151,10 +166,6 @@ pub fn postgres_connect_options(dsn: &str) -> DbResult<PgConnectOptions> {
     if postgres_dsn_allows_plaintext(dsn) {
         tracing::warn!(
             "PostgreSQL connection may be unencrypted; use sslmode=verify-full for a remote database"
-        );
-    } else if pqtls::strict() {
-        tracing::debug!(
-            "PostgreSQL TLS enabled with PQ_STRICT=true; ensure the rustls CryptoProvider and PostgreSQL ssl_groups support hybrid ML-KEM"
         );
     }
 
@@ -170,11 +181,25 @@ pub(crate) async fn open_postgres_pool(
     min_connections: u32,
 ) -> DbResult<PgPool> {
     let options = postgres_connect_options(dsn)?;
+    if pqtls::strict() && !postgres_dsn_allows_plaintext(dsn) {
+        postgres_tls::require_post_quantum(&options).await?;
+    }
     PgPoolOptions::new()
         .max_connections(max_connections)
         .min_connections(min_connections)
         .max_lifetime(POSTGRES_MAX_LIFETIME)
         .acquire_timeout(PING_TIMEOUT)
+        // Checking every checkout costs one round trip per query; only connections
+        // that sat idle can have been closed by the server or the network.
+        .test_before_acquire(false)
+        .before_acquire(|connection, meta| {
+            Box::pin(async move {
+                if meta.idle_for > POSTGRES_IDLE_CHECK {
+                    connection.ping().await?;
+                }
+                Ok(true)
+            })
+        })
         .connect_with(options)
         .await
         .map_err(|err| DbError::operation("open PostgreSQL database", err))

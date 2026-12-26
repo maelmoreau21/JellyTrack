@@ -24,44 +24,20 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{Duration, Utc};
 use jellytrack_auth::{
-    AuthError, AuthManager, EnvLookup, OIDC_FLOW_COOKIE, Principal, RequestPeerInfo,
-    SESSION_COOKIE_NAME, authenticate_local, extract_groups_from_claims, oidc_account_name_with,
+    AuthError, AuthManager, EnvLookup, OIDC_FLOW_COOKIE, Principal, SESSION_COOKIE_NAME,
+    authenticate_local, extract_groups_from_claims, oidc_account_name_with,
     oidc_identity_proven_with, oidc_profile_name, pkce_s256_challenge, revoke_stale_sessions_with,
 };
+use jellytrack_core::requestip::PeerInfo;
 use jellytrack_db::TestDatabase;
 use jellytrack_jellyfin::client::{
     AuthenticatedUser, AuthenticatedUserPolicy, LDAP_AUTHENTICATION_PROVIDER,
     LOCAL_AUTHENTICATION_PROVIDER,
 };
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use rand::RngCore as _;
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs1::EncodeRsaPrivateKey as _;
-use rsa::rand_core::{CryptoRng as RsaCryptoRng, Error as RsaRandError, RngCore as RsaRngCore};
 use rsa::traits::PublicKeyParts as _;
-
-struct RsaTestRng;
-
-impl RsaRngCore for RsaTestRng {
-    fn next_u32(&mut self) -> u32 {
-        rand::rng().next_u32()
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        rand::rng().next_u64()
-    }
-
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        rand::rng().fill_bytes(dest);
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), RsaRandError> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
-}
-
-impl RsaCryptoRng for RsaTestRng {}
 use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
 use tower::ServiceExt as _;
@@ -126,12 +102,11 @@ struct TestRsaSigner {
 
 impl TestRsaSigner {
     fn generate() -> Self {
-        let mut rng = RsaTestRng;
-        let private_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let private_key = PrivateKey::new(&mut rand::rng(), 2048).unwrap();
         let der = private_key.to_pkcs1_der().unwrap();
         let encoding_key = EncodingKey::from_rsa_der(der.as_bytes());
-        let n_b64 = URL_SAFE_NO_PAD.encode(private_key.n().to_bytes_be());
-        let e_b64 = URL_SAFE_NO_PAD.encode(private_key.e().to_bytes_be());
+        let n_b64 = URL_SAFE_NO_PAD.encode(private_key.n().to_be_bytes_trimmed_vartime());
+        let e_b64 = URL_SAFE_NO_PAD.encode(private_key.e().to_be_bytes_trimmed_vartime());
         Self {
             encoding_key,
             n_b64,
@@ -176,6 +151,45 @@ fn cookie_pair_from_set_cookie(set_cookie: &str) -> String {
         .unwrap_or_default()
         .trim()
         .to_owned()
+}
+
+/// Identity provider whose token carries `claims`, completed with the standard ones
+/// expected by a `state.nonce.verifier` flow.
+async fn spawn_idp(signer: &TestRsaSigner, mut claims: Value, userinfo: Option<Value>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    claims["iss"] = json!(issuer);
+    claims["aud"] = json!("test-client");
+    claims["exp"] = json!((Utc::now() + Duration::hours(1)).timestamp());
+    claims["iat"] = json!(Utc::now().timestamp());
+    claims["nonce"] = json!("nonce");
+
+    let mut discovery = json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/authorize"),
+        "token_endpoint": format!("{issuer}/token"),
+        "jwks_uri": format!("{issuer}/jwks"),
+        "id_token_signing_alg_values_supported": ["RS256"]
+    });
+    if userinfo.is_some() {
+        discovery["userinfo_endpoint"] = json!(format!("{issuer}/userinfo"));
+    }
+    let token = json!({
+        "access_token": "opaque",
+        "token_type": "Bearer",
+        "id_token": signer.sign(&claims)
+    });
+
+    let reply = |body: Value| move || std::future::ready(axum::Json(body.clone()));
+    let router = Router::new()
+        .route("/.well-known/openid-configuration", get(reply(discovery)))
+        .route("/jwks", get(reply(signer.jwks_json())))
+        .route("/token", post(reply(token)))
+        .route("/userinfo", get(reply(userinfo.unwrap_or_default())));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    issuer
 }
 
 #[test]
@@ -564,9 +578,10 @@ async fn ldap_password_cannot_reach_fallback_and_disabled_jellyfin_login_never_d
                 json!({"username": username, "password": "correct"}).to_string(),
             ))
             .unwrap();
-        req.extensions_mut().insert(RequestPeerInfo {
+        req.extensions_mut().insert(PeerInfo {
             remote_addr: format!("192.0.2.{}:1000", 12 + idx),
             is_tls: false,
+            ..PeerInfo::default()
         });
         let resp = app.clone().oneshot(req).await.unwrap();
         assert_ne!(resp.status(), StatusCode::OK);
@@ -588,9 +603,10 @@ async fn ldap_password_cannot_reach_fallback_and_disabled_jellyfin_login_never_d
         .header(header::ORIGIN, "http://localhost")
         .body(Body::from(r#"{"username":"alice","password":"password"}"#))
         .unwrap();
-    dis_req.extensions_mut().insert(RequestPeerInfo {
+    dis_req.extensions_mut().insert(PeerInfo {
         remote_addr: "198.51.100.20:1234".to_owned(),
         is_tls: false,
+        ..PeerInfo::default()
     });
     let dis_resp = app.clone().oneshot(dis_req).await.unwrap();
     assert_eq!(dis_resp.status(), StatusCode::FORBIDDEN);
@@ -1331,64 +1347,8 @@ async fn oidc_display_name_cannot_grant_administration() {
         .await
         .unwrap();
 
-        let issuer_slot: Arc<RwLock<String>> = Arc::new(RwLock::new(String::new()));
-        let token_slot: Arc<RwLock<String>> = Arc::new(RwLock::new(String::new()));
-        let iss_disc = Arc::clone(&issuer_slot);
-        let jwks_val = signer.jwks_json();
-        let tok_ep = Arc::clone(&token_slot);
-
-        let idp_url = spawn_mock_server(
-            Router::new()
-                .route(
-                    "/.well-known/openid-configuration",
-                    get(move || {
-                        let iss = iss_disc.read().unwrap().clone();
-                        async move {
-                            axum::Json(json!({
-                                "issuer": iss,
-                                "authorization_endpoint": format!("{iss}/authorize"),
-                                "token_endpoint": format!("{iss}/token"),
-                                "jwks_uri": format!("{iss}/jwks"),
-                                "id_token_signing_alg_values_supported": ["RS256"]
-                            }))
-                        }
-                    }),
-                )
-                .route(
-                    "/jwks",
-                    get(move || {
-                        let j = jwks_val.clone();
-                        async move { axum::Json(j) }
-                    }),
-                )
-                .route(
-                    "/token",
-                    post(move || {
-                        let t = tok_ep.read().unwrap().clone();
-                        async move {
-                            axum::Json(json!({
-                                "access_token": "opaque",
-                                "token_type": "Bearer",
-                                "id_token": t
-                            }))
-                        }
-                    }),
-                ),
-        )
-        .await;
-
-        *issuer_slot.write().unwrap() = idp_url.clone();
-        let claims = json!({
-            "iss": idp_url,
-            "aud": "test-client",
-            "sub": "subject",
-            "exp": (Utc::now() + Duration::hours(1)).timestamp(),
-            "iat": Utc::now().timestamp(),
-            "nonce": "nonce",
-            "name": "Admin",
-            "preferred_username": login,
-        });
-        *token_slot.write().unwrap() = signer.sign(&claims);
+        let claims = json!({"sub": "subject", "name": "Admin", "preferred_username": login});
+        let idp_url = spawn_idp(&signer, claims, None).await;
 
         let env = TestEnv::new(&[
             ("JELLYTRACK_SECRET", "0123456789abcdef0123456789abcdef"),
@@ -1430,6 +1390,39 @@ async fn oidc_display_name_cannot_grant_administration() {
         assert_eq!(p.jellyfin_user_id, "admin-id", "case {name}");
         assert_eq!(p.role, want_role, "case {name}");
     }
+}
+
+#[tokio::test]
+async fn unsigned_userinfo_cannot_supply_the_missing_username_claim() {
+    let tdb = TestDatabase::sqlite_memory().await.unwrap();
+    let idp_url = spawn_idp(
+        &TestRsaSigner::generate(),
+        json!({"sub": "subject"}),
+        Some(json!({"sub": "subject", "uid": "Admin"})),
+    )
+    .await;
+    let env = TestEnv::new(&[
+        ("JELLYTRACK_SECRET", "0123456789abcdef0123456789abcdef"),
+        ("OIDC_ISSUER", &idp_url),
+        ("OIDC_CLIENT_ID", "test-client"),
+        ("OIDC_USERNAME_CLAIM", "uid"),
+    ]);
+    let app = Arc::new(AuthManager::with_env(tdb.db().clone(), env.lookup())).router();
+
+    let request = Request::builder()
+        .uri("/api/auth/callback/oidc?state=state&code=code")
+        .header(header::HOST, "localhost")
+        .header(
+            header::COOKIE,
+            format!("{OIDC_FLOW_COOKIE}=state.nonce.verifier"),
+        )
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/login?error=AccessDenied"
+    );
 }
 
 #[tokio::test]
@@ -1550,5 +1543,51 @@ async fn stale_jellyfin_sessions_are_revoked() {
             left.iter().any(|u| u == keep),
             "session of {keep} was closed"
         );
+    }
+}
+
+#[tokio::test]
+async fn multi_provider_login_policy_and_server_option_serialization() {
+    use jellytrack_auth::{LoginServerOption, authenticate_provider_local};
+    use jellytrack_core::provider::ProviderKind;
+
+    // Jellyfin omits `"provider"` on the wire for 100% JSON backward compatibility
+    let jf = LoginServerOption {
+        id: "s1".to_owned(),
+        name: "Primary".to_owned(),
+        provider: ProviderKind::Jellyfin,
+    };
+    let jf_val = serde_json::to_value(&jf).unwrap();
+    assert_eq!(jf_val, json!({"id": "s1", "name": "Primary"}));
+    assert_eq!(
+        serde_json::from_value::<LoginServerOption>(jf_val).unwrap(),
+        jf
+    );
+
+    // Non-default providers serialize `"provider"` explicitly
+    let plex = LoginServerOption {
+        id: "s2".to_owned(),
+        name: "Plex".to_owned(),
+        provider: ProviderKind::Plex,
+    };
+    assert_eq!(
+        serde_json::to_value(&plex).unwrap(),
+        json!({"id": "s2", "name": "Plex", "provider": "plex"})
+    );
+
+    // Unimplemented providers refuse without dialing, and let the next server answer
+    for provider in [ProviderKind::Emby, ProviderKind::Plex] {
+        let err = authenticate_provider_local(
+            provider,
+            "http://127.0.0.1:1",
+            "key",
+            "alice",
+            "pass",
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert!(!err.denied);
+        assert!(matches!(err.error, AuthError::PasswordLoginForbidden(_)));
     }
 }

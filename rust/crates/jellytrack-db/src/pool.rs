@@ -1,5 +1,6 @@
 //! Unified [`Database`] handle wrapping SQLite and PostgreSQL connection pools.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use jellytrack_core::config::{Config, DatabaseDriver};
@@ -54,11 +55,6 @@ impl Database {
         }
     }
 
-    /// Returns `true` when backed by SQLite.
-    pub fn is_sqlite(&self) -> bool {
-        matches!(self, Self::Sqlite(_))
-    }
-
     /// Returns `true` when backed by PostgreSQL.
     pub fn is_postgres(&self) -> bool {
         matches!(self, Self::Postgres(_))
@@ -72,16 +68,8 @@ impl Database {
         }
     }
 
-    /// Borrows the underlying [`PgPool`] if this is a PostgreSQL database.
-    pub fn as_postgres(&self) -> Option<&PgPool> {
-        match self {
-            Self::Postgres(pool) => Some(pool),
-            Self::Sqlite(_) => None,
-        }
-    }
-
     /// Converts positional `?` placeholders for this database's driver.
-    pub fn bind(&self, query: &str) -> String {
+    pub fn bind<'a>(&self, query: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
         bind_query(query, self.driver())
     }
 

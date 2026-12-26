@@ -88,7 +88,10 @@ impl TestDatabase {
             .map_or(0, |duration| duration.as_nanos());
         let schema = format!("jellytrack_test_{nanos}");
         let create_sql = format!("CREATE SCHEMA {}", quote_identifier(&schema));
-        if let Err(err) = sqlx::raw_sql(&create_sql).execute(&admin_pool).await {
+        if let Err(err) = sqlx::raw_sql(sqlx::AssertSqlSafe(&*create_sql))
+            .execute(&admin_pool)
+            .await
+        {
             admin_pool.close().await;
             return Err(DbError::operation("create isolated test schema", err));
         }
@@ -105,7 +108,9 @@ impl TestDatabase {
                     "DROP SCHEMA IF EXISTS {} CASCADE",
                     quote_identifier(&schema)
                 );
-                let _ = sqlx::raw_sql(&drop_sql).execute(&admin_pool).await;
+                let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(&*drop_sql))
+                    .execute(&admin_pool)
+                    .await;
                 admin_pool.close().await;
                 return Err(err);
             }
@@ -131,7 +136,9 @@ impl TestDatabase {
                 "DROP SCHEMA IF EXISTS {} CASCADE",
                 quote_identifier(&cleanup.schema)
             );
-            let drop_res = sqlx::raw_sql(&drop_sql).execute(&cleanup.admin_pool).await;
+            let drop_res = sqlx::raw_sql(sqlx::AssertSqlSafe(&*drop_sql))
+                .execute(&cleanup.admin_pool)
+                .await;
             cleanup.admin_pool.close().await;
             drop_res.map_err(|err| DbError::operation("drop isolated test schema", err))?;
         }

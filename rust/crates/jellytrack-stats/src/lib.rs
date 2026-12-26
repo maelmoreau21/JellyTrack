@@ -34,17 +34,16 @@ pub use dashboard::{
 pub use error::{StatsError, StatsResult};
 pub use filter::{
     AnalyticsConditions, DashboardFilter, SqlParam, TimeBounds, analytics_conditions,
-    bind_postgres_query, bind_postgres_query_as, bind_sqlite_query, bind_sqlite_query_as,
-    configured_timezone, filter_exclusion_conditions, media_type_condition, playback_conditions,
-    time_bounds,
+    bind_postgres_query, bind_sqlite_query, configured_timezone, filter_exclusion_conditions,
+    media_type_condition, playback_conditions, time_bounds,
 };
-pub use history::{CompletionBucket, ConsolidationResult, CumulativeEntry, zapping_clause};
+pub use history::zapping_clause;
 pub use parity::{
     CompletionEntry, completion_filter_clause, date_comparison_clause, get_cumulative_completion,
-    heatmap_bucket_expr, invalid_telemetry_token, library_key, normalize_language_tag,
-    parse_db_timestamp, round_decimals, visual_telemetry,
+    heatmap_bucket_expr, invalid_telemetry_token, normalize_language_tag, round_decimals,
+    visual_telemetry,
 };
 pub use stats::{
-    CreditStatItem, DashboardResult, DeepStatsResult, HeatmapCell, MetadataAuditResult,
-    PredictionsResult, get_metadata_audit, get_predictions, parse_list,
+    CreditStatItem, HeatmapCell, MetadataAuditResult, PredictionsResult, get_metadata_audit,
+    get_predictions, parse_list,
 };
