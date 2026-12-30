@@ -13,9 +13,10 @@ plugin 2.2.2.0.
   « 7 derniers jours » couvre 7 jours, et un titre n'est terminé que si sa fin a été
   atteinte (migration 014). Les seuils réglés dans Paramètres > Médias s'appliquent
   aussi aux graphiques.
-- **Nouvelle interface** : surfaces neutres, une seule couleur d'accent, menu rangé par
-  thème, chiffres clés en bande, graphiques lisibles par les daltoniens. Les couleurs,
-  tailles et rayons viennent de jetons communs (`app.css`, `components.css`).
+- **Nouvelle interface** : le bleu nuit et le cyan d'origine, mieux rangés. Grandes images
+  pour les lectures en cours et les fiches, affiches des titres les plus regardés, icône
+  colorée par chiffre clé, menu rangé par thème, graphiques lisibles par les daltoniens.
+  Couleurs, tailles et rayons viennent de jetons communs (`app.css`, `components.css`).
 - **Écrans allégés** : tableau de bord recentré sur l'essentiel, page Santé sans
   répétition, page « introuvable », et textes et styles inutilisés retirés.
 - **Serveur entièrement en Rust** : le code Go est retiré. Mêmes adresses, mêmes

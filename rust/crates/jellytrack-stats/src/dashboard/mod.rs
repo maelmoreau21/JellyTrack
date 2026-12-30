@@ -23,19 +23,21 @@ use crate::parity::{get_cumulative_completion_with_zapping, round_decimals};
 pub use types::{
     DashboardActivityPoint, DashboardBreakdown, DashboardClientCat, DashboardDayPoint,
     DashboardHourlyPoint, DashboardMonthlyPoint, DashboardNamedValue, DashboardServerLoad,
-    DashboardTopUser, DashboardTrendPoint, DashboardYearlyHeatmap, FullDashboardResult,
-    HeatmapDayPoint,
+    DashboardTopMedia, DashboardTopUser, DashboardTrendPoint, DashboardYearlyHeatmap,
+    FullDashboardResult, HeatmapDayPoint,
 };
 
-use aggregate::{AggregatedPlayback, aggregate_playback_rows, compute_concurrency_timeline};
+use aggregate::{
+    AggregatedPlayback, TitleTotal, aggregate_playback_rows, compute_concurrency_timeline,
+};
 use charts::{
     build_breakdown_and_pie, build_client_category_chart, build_completion_chart,
     build_day_of_week_chart, build_hourly_chart, build_monthly_watch_chart, build_platform_chart,
-    build_top_users, count_completion_buckets, finalize_trend_datasets,
+    build_top_media, build_top_users, count_completion_buckets, finalize_trend_datasets,
 };
 use heatmap::query_yearly_heatmap;
 use queries::{
-    fetch_dashboard_history, query_dashboard_totals, query_previous_period, query_today_stats,
+    fetch_period_plays, query_dashboard_totals, query_previous_period, query_today_stats,
 };
 
 /// Categorizes client application strings into ecosystem families.
@@ -216,11 +218,7 @@ pub async fn get_full_dashboard(
     }
     let bounds = time_bounds(&effective_filter, now)?;
     let previous_bounds = previous_period(&bounds, now);
-    let days_count = if bounds.start.is_some() {
-        bounds.days
-    } else {
-        365
-    };
+    let days_count = bounds.start.map_or(365, |_| bounds.days);
 
     let excluded_lib_clause = excluded_libraries_clause(driver, "m");
     let (extra_clauses, extra_params) = filter_exclusion_conditions(&effective_filter);
@@ -234,7 +232,7 @@ pub async fn get_full_dashboard(
             &extra_params,
         )
         .await?;
-        let history = fetch_dashboard_history(
+        let plays = fetch_period_plays(
             db,
             &effective_filter,
             &bounds,
@@ -253,7 +251,7 @@ pub async fn get_full_dashboard(
             &extra_params,
         )
         .await?;
-        Ok::<_, StatsError>((totals, history, previous))
+        Ok::<_, StatsError>((totals, plays, previous))
     };
     let summary_lane = async {
         let today = query_today_stats(db, &effective_filter, now, &excluded_lib_clause).await?;
@@ -267,7 +265,7 @@ pub async fn get_full_dashboard(
     let (
         (
             (total_users, total_media),
-            history_rows,
+            (history_rows, title_totals),
             (previous_plays, previous_duration_sec, previous_active_users),
         ),
         (
@@ -307,6 +305,7 @@ pub async fn get_full_dashboard(
         today_active_users,
         growth,
         agg,
+        title_totals,
         server_load_map,
         completions,
         yearly_heatmap,
@@ -327,6 +326,7 @@ struct DashboardAssembly {
     today_active_users: i64,
     growth: GrowthMetrics,
     agg: AggregatedPlayback,
+    title_totals: Vec<TitleTotal>,
     server_load_map: HashMap<String, i32>,
     completions: Vec<crate::parity::CompletionEntry>,
     yearly_heatmap: DashboardYearlyHeatmap,
@@ -375,6 +375,7 @@ fn assemble_dashboard_result(ctx: DashboardAssembly) -> FullDashboardResult {
         server_activity: Vec::new(),
         server_load_data,
         top_users: build_top_users(&ctx.agg.user_duration_map),
+        top_media: build_top_media(ctx.title_totals),
         monthly_watch_data: build_monthly_watch_chart(&ctx.seconds_by_month),
         completion_data: build_completion_chart(completed_count, partial_count, abandoned_count),
         client_category_data: build_client_category_chart(&ctx.agg.client_cat_map),

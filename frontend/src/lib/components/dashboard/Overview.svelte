@@ -6,6 +6,7 @@
   import Kpis from './Kpis.svelte';
   import LivePanel from './LivePanel.svelte';
   import MediaTypeCards from './MediaTypeCards.svelte';
+  import TopMedia from './TopMedia.svelte';
   import YearHeatmap from './YearHeatmap.svelte';
   import { releaseFocus } from '../../runtime/focus';
   import { useDashboard } from './context';
@@ -101,7 +102,7 @@
           {:else if id === BLOCKS.volumes}
             <div class="bento-volumes-grid">
               <ChartCard id="chart-composed-trend" title={t('dashboard.volumeHistory')} subtitle={t('dashboard.volumeHistoryDesc')} height={350} draw={blocks.charts.volumes} />
-              <ChartCard id="chart-category-pie" title={t('dashboard.categoryBreakdown')} subtitle={t('dashboard.categoryBreakdownDesc')} height={350} draw={blocks.charts.categories} />
+              <TopMedia media={blocks.data.topMedia || []} />
             </div>
           {:else if id === BLOCKS.heatmap}
             <YearHeatmap data={blocks.data} />

@@ -128,6 +128,60 @@ async fn full_dashboard_populated_and_json_contract() -> TestResult {
 }
 
 #[tokio::test]
+async fn most_watched_titles_group_episodes_and_servers() -> TestResult {
+    let tdb = TestDatabase::sqlite_memory().await?;
+    let pool = tdb.as_sqlite().ok_or("expected sqlite pool")?;
+
+    for q in [
+        r#"INSERT INTO "Server"("id","jellyfinServerId","name","url") VALUES('s1','jf1','Home','http://a'),('s2','jf2','Cabin','http://b')"#,
+        r#"INSERT INTO "User"("id","serverId","jellyfinUserId","username") VALUES('u1','s1','ju1','Alice'),('u2','s2','ju2','Bob')"#,
+        // The season is linked by its Jellyfin ID and the series by its internal one: both exist.
+        r#"INSERT INTO "Media"("id","serverId","jellyfinMediaId","title","type","parentId") VALUES
+            ('show','s1','j-show','Severance','Series',NULL),
+            ('season','s1','j-season','Season 1','Season','show'),
+            ('e1','s1','j-e1','Episode 1','Episode','j-season'),
+            ('e2','s1','j-e2','Episode 2','Episode','j-season'),
+            ('film-a','s1','j-film-a','Inception','Movie',NULL),
+            ('film-b','s2','j-film-b','Inception','Movie',NULL),
+            ('unseen','s1','j-unseen','Unseen','Movie',NULL)"#,
+    ] {
+        sqlx::query(q).execute(pool).await?;
+    }
+    let started = format_utc(Utc::now() - Duration::hours(2));
+    let old = format_utc(Utc::now() - Duration::days(40));
+    for (id, server, user, media, seconds, at) in [
+        ("p1", "s1", "u1", "e1", 3600, &started),
+        ("p2", "s1", "u1", "e2", 3600, &started),
+        ("p3", "s1", "u1", "film-a", 1800, &started),
+        ("p4", "s2", "u2", "film-b", 3600, &started),
+        ("p5", "s1", "u1", "unseen", 36000, &old),
+    ] {
+        sqlx::query(r#"INSERT INTO "PlaybackHistory"("id","serverId","userId","mediaId","playMethod","durationWatched","startedAt") VALUES(?,?,?,?,'DirectPlay',?,?)"#)
+            .bind(id).bind(server).bind(user).bind(media).bind(seconds).bind(at)
+            .execute(pool)
+            .await?;
+    }
+
+    let filter = DashboardFilter {
+        time_range: "7d".to_owned(),
+        ..Default::default()
+    };
+    let top = get_full_dashboard(tdb.db(), &filter).await?.top_media;
+    let rows: Vec<(&str, &str, f64, i64)> = top
+        .iter()
+        .map(|m| (m.id.as_str(), m.server_id.as_str(), m.hours, m.plays))
+        .collect();
+    assert_eq!(rows, [("show", "s1", 2.0, 2), ("film-b", "s2", 1.5, 2)]);
+
+    let json = serde_json::to_value(&top[0])?;
+    assert_eq!(json["type"], "Series");
+    assert_eq!(json["jellyfinMediaId"], "j-show");
+
+    tdb.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn granular_and_network_analysis_and_dual_json_keys() -> TestResult {
     let tdb = TestDatabase::sqlite_memory().await?;
     let pool = tdb.as_sqlite().ok_or("expected sqlite pool")?;

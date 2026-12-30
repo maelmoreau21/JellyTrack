@@ -2,6 +2,7 @@
   // Transcoding, most transcoded titles and places of connection.
   import { token } from '../../runtime/palette';
   import { playMethod } from '../playback/method';
+  import Icon from './Icon.svelte';
   import CardHeader from './CardHeader.svelte';
   import ChartCard from './ChartCard.svelte';
   import { useDashboard } from './context';
@@ -53,21 +54,25 @@
 
 <div class="kpi-strip">
   <div class="kpi" title={direct.hint}>
+    <span class="kpi-icon tone-cyan"><Icon name="play" /></span>
     <span class="kpi-label">{t('network.totalSessions')}</span>
     <span class="kpi-value">{stats.totalSessions}</span>
     <span class="kpi-note">{direct.label} · {Utils.formatNumber(stats.directPlaySessions)}</span>
   </div>
   <div class="kpi">
+    <span class="kpi-icon tone-amber"><Icon name="bolt" /></span>
     <span class="kpi-label">{t('network.transcodeRate')}</span>
     <span class="kpi-value">{stats.transcodePercent} %</span>
     <span class="kpi-note">{I18n.tn('count.convertedPlays', stats.transcodeSessions)}</span>
   </div>
   <div class="kpi" title={stream.hint}>
+    <span class="kpi-icon tone-green"><Icon name="pulse" /></span>
     <span class="kpi-label">{stream.label}</span>
     <span class="kpi-value">{stats.directStreamSessions}</span>
     <span class="kpi-note">{t('network.remuxed')}</span>
   </div>
   <div class="kpi">
+    <span class="kpi-icon tone-violet"><Icon name="clock" /></span>
     <span class="kpi-label">{t('network.transcodeDuration')}</span>
     <span class="kpi-value">{Utils.formatHours((stats.totalTranscodeDuration || 0) / 3600)}</span>
     <span class="kpi-note">{t('network.transcodeDurationDesc')}</span>

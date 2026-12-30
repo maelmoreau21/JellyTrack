@@ -190,6 +190,8 @@
     "allServers": "Alle servers"
   },
   "dashboard": {
+    "topMedia": "Meest bekeken",
+    "topMediaDesc": "Op kijktijd in de periode.",
     "previousYear": "Vorig jaar",
     "nextYear": "Volgend jaar",
     "abandoned": "Verlaten",

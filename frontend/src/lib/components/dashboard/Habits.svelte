@@ -15,7 +15,7 @@
 </script>
 
 <HourCharts {charts} />
-<div class="u-grid u-cols-fit-320 u-gap-1_25">
+<div class="dash-grid-2">
   <div class="chart-card u-col-span-1 u-minw-0">
     <div class="card-header">
       <div class="card-title-group">
@@ -34,6 +34,7 @@
       <Chart {app} id="chart-monthly-watch" draw={charts.months} />
     </div>
   </div>
+  <ChartCard id="chart-category-pie" title={t('dashboard.categoryBreakdown')} subtitle={t('dashboard.categoryBreakdownDesc')} height={260} draw={charts.categories} />
   <ChartCard id="chart-completion-ratio" title={t('dashboard.completionRate')} subtitle={t('dashboard.completionRateDesc')} height={260} draw={charts.completion} />
   <ChartCard id="chart-client-category" title={t('dashboard.clientFamilies')} subtitle={t('dashboard.clientFamiliesDesc')} height={260} draw={charts.clientFamilies} />
 </div>

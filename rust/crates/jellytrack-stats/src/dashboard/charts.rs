@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::parity::{CompletionEntry, round_decimals};
 
-use super::aggregate::{AggregatedPlayback, UserAgg};
+use super::aggregate::{AggregatedPlayback, TitleRef, TitleTotal, UserAgg};
 use super::types::{
     DashboardActivityPoint, DashboardBreakdown, DashboardClientCat, DashboardDayPoint,
     DashboardHourlyPoint, DashboardMonthlyPoint, DashboardNamedValue, DashboardServerLoad,
-    DashboardTopUser, DashboardTrendPoint,
+    DashboardTopMedia, DashboardTopUser, DashboardTrendPoint,
 };
 
 pub(super) fn count_completion_buckets(completions: &[CompletionEntry]) -> (i64, i64, i64) {
@@ -231,4 +231,53 @@ pub(super) fn build_top_users(
     list.sort_by(|a, b| b.hours.total_cmp(&a.hours).then_with(|| a.id.cmp(&b.id)));
     list.truncate(5);
     list
+}
+
+/// An episode counts for its series and a track for its album.
+fn shown_title(total: &TitleTotal) -> &TitleRef {
+    [&total.grandparent, &total.parent]
+        .into_iter()
+        .find(|above| matches!(above.media_type.as_str(), "Series" | "MusicAlbum"))
+        .unwrap_or(&total.media)
+}
+
+/// Titles with the most viewing time. The same title on two servers counts once,
+/// and links to the copy watched the most.
+pub(super) fn build_top_media(mut totals: Vec<TitleTotal>) -> Vec<DashboardTopMedia> {
+    totals.sort_by(|a, b| {
+        b.seconds
+            .cmp(&a.seconds)
+            .then_with(|| a.media.id.cmp(&b.media.id))
+    });
+    let mut positions: HashMap<(&str, &str), usize> = HashMap::new();
+    let mut sums: Vec<(&TitleTotal, i64, i64)> = Vec::new();
+    for total in &totals {
+        let shown = shown_title(total);
+        let position = *positions
+            .entry((&shown.media_type, &shown.title))
+            .or_insert_with(|| {
+                sums.push((total, 0, 0));
+                sums.len() - 1
+            });
+        sums[position].1 += total.seconds;
+        sums[position].2 += total.plays;
+    }
+    sums.sort_by_key(|&(_, seconds, _)| std::cmp::Reverse(seconds));
+    sums.into_iter()
+        .filter(|&(_, seconds, _)| seconds > 0)
+        .take(5)
+        .map(|(total, seconds, plays)| {
+            let shown = shown_title(total);
+            #[allow(clippy::cast_precision_loss)]
+            DashboardTopMedia {
+                id: shown.id.clone(),
+                server_id: total.server_id.clone(),
+                jellyfin_media_id: shown.jellyfin_media_id.clone(),
+                title: shown.title.clone(),
+                media_type: shown.media_type.clone(),
+                hours: round_decimals(seconds as f64 / 3600.0, 1),
+                plays,
+            }
+        })
+        .collect()
 }

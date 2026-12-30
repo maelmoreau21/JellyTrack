@@ -27,8 +27,9 @@ pub use client_ecosystem::{ApplicationPoint, application_point, is_recorded_brow
 pub use dashboard::{
     DashboardActivityPoint, DashboardBreakdown, DashboardClientCat, DashboardDayPoint,
     DashboardHourlyPoint, DashboardMonthlyPoint, DashboardNamedValue, DashboardServerLoad,
-    DashboardTopUser, DashboardTrendPoint, DashboardYearlyHeatmap, FullDashboardResult,
-    HeatmapDayPoint, categorize_client, get_full_dashboard, normalize_resolution,
+    DashboardTopMedia, DashboardTopUser, DashboardTrendPoint, DashboardYearlyHeatmap,
+    FullDashboardResult, HeatmapDayPoint, categorize_client, get_full_dashboard,
+    normalize_resolution,
 };
 pub use error::{StatsError, StatsResult};
 pub use filter::{

@@ -16,7 +16,7 @@ use crate::filter::{
 use crate::history::zapping_clause;
 use crate::parity::date_comparison_clause;
 
-use super::aggregate::PlaybackRawRow;
+use super::aggregate::{PlaybackRawRow, TitleRef, TitleTotal};
 
 pub(super) async fn query_dashboard_totals(
     db: &Database,
@@ -65,14 +65,14 @@ pub(super) async fn query_dashboard_totals(
     Ok((users, media))
 }
 
-fn build_dashboard_history_query(
-    db: &Database,
+/// Conditions selecting the plays of the period, shared by every query on them.
+fn period_conditions(
     filter: &DashboardFilter,
     bounds: &TimeBounds,
     excluded_lib_clause: &str,
     extra_clauses: &[String],
     extra_params: &[SqlParam],
-) -> (String, Vec<SqlParam>) {
+) -> (Vec<String>, Vec<SqlParam>) {
     let mut where_clauses = Vec::new();
     let mut params = Vec::new();
 
@@ -101,6 +101,24 @@ fn build_dashboard_history_query(
         }
         where_clauses.push(format!(r#"p."serverId" IN ({marks})"#));
     }
+    (where_clauses, params)
+}
+
+fn build_dashboard_history_query(
+    db: &Database,
+    filter: &DashboardFilter,
+    bounds: &TimeBounds,
+    excluded_lib_clause: &str,
+    extra_clauses: &[String],
+    extra_params: &[SqlParam],
+) -> (String, Vec<SqlParam>) {
+    let (where_clauses, params) = period_conditions(
+        filter,
+        bounds,
+        excluded_lib_clause,
+        extra_clauses,
+        extra_params,
+    );
 
     let raw_sql = format!(
         r#"
@@ -119,7 +137,39 @@ fn build_dashboard_history_query(
     (db.bind(raw_sql).into_owned(), params)
 }
 
-pub(super) async fn fetch_dashboard_history(
+/// Plays of the period, one by one and summed by title.
+pub(super) async fn fetch_period_plays(
+    db: &Database,
+    filter: &DashboardFilter,
+    bounds: &TimeBounds,
+    excluded_lib_clause: &str,
+    extra_clauses: &[String],
+    extra_params: &[SqlParam],
+    tz: Tz,
+) -> StatsResult<(Vec<PlaybackRawRow>, Vec<TitleTotal>)> {
+    let history = fetch_dashboard_history(
+        db,
+        filter,
+        bounds,
+        excluded_lib_clause,
+        extra_clauses,
+        extra_params,
+        tz,
+    )
+    .await?;
+    let titles = fetch_title_totals(
+        db,
+        filter,
+        bounds,
+        excluded_lib_clause,
+        extra_clauses,
+        extra_params,
+    )
+    .await?;
+    Ok((history, titles))
+}
+
+async fn fetch_dashboard_history(
     db: &Database,
     filter: &DashboardFilter,
     bounds: &TimeBounds,
@@ -203,6 +253,93 @@ pub(super) async fn fetch_dashboard_history(
                 .collect())
         }
     }
+}
+
+/// Viewing time of every title played in the period, with the season and the
+/// series (or the album) it belongs to. Plays are summed before the parents are
+/// looked up: a long history holds far more plays than titles.
+async fn fetch_title_totals(
+    db: &Database,
+    filter: &DashboardFilter,
+    bounds: &TimeBounds,
+    excluded_lib_clause: &str,
+    extra_clauses: &[String],
+    extra_params: &[SqlParam],
+) -> StatsResult<Vec<TitleTotal>> {
+    let (where_clauses, params) = period_conditions(
+        filter,
+        bounds,
+        excluded_lib_clause,
+        extra_clauses,
+        extra_params,
+    );
+    let parent_of = |child: &str| {
+        format!(
+            r#"COALESCE((SELECT "id" FROM "Media" WHERE "serverId"={child}."serverId" AND "id"={child}."parentId"),(SELECT "id" FROM "Media" WHERE "serverId"={child}."serverId" AND "jellyfinMediaId"={child}."parentId"))"#
+        )
+    };
+    let columns = |table: &str| {
+        format!(
+            r#"COALESCE({table}."id",''), COALESCE({table}."jellyfinMediaId",''), COALESCE({table}."title",''), COALESCE({table}."type",'')"#
+        )
+    };
+    let sql = db.bind(format!(
+        r#"
+        SELECT t.seconds, t.plays, played."serverId", {own}, {parent}, {grandparent}
+        FROM (
+            SELECT p."mediaId" AS media_id, CAST(COALESCE(SUM(p."durationWatched"), 0) AS BIGINT) AS seconds, COUNT(*) AS plays
+            FROM "PlaybackHistory" p
+            JOIN "Media" m ON m."id" = p."mediaId" AND m."serverId"=p."serverId"
+            WHERE {conditions}
+            GROUP BY p."mediaId"
+        ) t
+        JOIN "Media" played ON played."id" = t.media_id
+        LEFT JOIN "Media" parent ON parent."id"={parent_id}
+        LEFT JOIN "Media" grandparent ON grandparent."id"={grandparent_id}
+        "#,
+        own = columns("played"),
+        parent = columns("parent"),
+        grandparent = columns("grandparent"),
+        conditions = where_clauses.join(" AND "),
+        parent_id = parent_of("played"),
+        grandparent_id = parent_of("parent"),
+    ));
+
+    macro_rules! read_row {
+        ($row:expr) => {{
+            let title = |first: usize| -> Result<TitleRef, sqlx::Error> {
+                Ok(TitleRef {
+                    id: $row.try_get(first)?,
+                    jellyfin_media_id: $row.try_get(first + 1)?,
+                    title: $row.try_get(first + 2)?,
+                    media_type: $row.try_get(first + 3)?,
+                })
+            };
+            Ok(TitleTotal {
+                seconds: $row.try_get(0)?,
+                plays: $row.try_get(1)?,
+                server_id: $row.try_get(2)?,
+                media: title(3)?,
+                parent: title(7)?,
+                grandparent: title(11)?,
+            })
+        }};
+    }
+    let totals: Result<Vec<TitleTotal>, sqlx::Error> = match db {
+        Database::Sqlite(pool) => {
+            bind_sqlite_query(sqlx::query(sqlx::AssertSqlSafe(&*sql)), &params)
+                .fetch_all(pool)
+                .await
+                .and_then(|rows| rows.iter().map(|row| read_row!(row)).collect())
+        }
+        Database::Postgres(pool) => {
+            bind_postgres_query(sqlx::query(sqlx::AssertSqlSafe(&*sql)), &params)
+                .fetch_all(pool)
+                .await
+                .and_then(|rows| rows.iter().map(|row| read_row!(row)).collect())
+        }
+    };
+    totals.map_err(|e| StatsError::sql("query most watched titles", e))
 }
 
 fn append_dashboard_media_type_clause(media_type: &str, clauses: &mut Vec<String>) {

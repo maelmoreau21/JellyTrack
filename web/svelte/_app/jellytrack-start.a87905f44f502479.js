@@ -1,15 +1,15 @@
 
 				{
-					__sveltekit_gm45z2 = {
+					__sveltekit_1hcw2cd = {
 						base: "",
-						version: "1798647923364"
+						version: "1798660865747"
 					};
 
 					const element = document.currentScript.parentElement;
 
 					import("/_app/immutable/entry/start.B2kzCxks.js").then(async (kit) => {
-						kit.init(__sveltekit_gm45z2);
-						const app = await import("/_app/immutable/entry/app.n8XhrYDc.js");
+						kit.init(__sveltekit_1hcw2cd);
+						const app = await import("/_app/immutable/entry/app.B611WRY1.js");
 						kit.start(app, element);
 					});
 				}

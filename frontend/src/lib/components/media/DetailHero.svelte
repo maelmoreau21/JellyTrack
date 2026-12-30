@@ -37,7 +37,7 @@
   <p>{s.t(label)}: {#each names as name, index}{index ? ', ' : ''}<button type="button" class="mr-person-inline" data-person={name} onclick={() => onperson(name)}>{name}</button>{/each}</p>
 {/snippet}
 
-<section class={['card mr-media-hero', { 'mr-music-hero': music, 'mr-episode-hero': item.type === 'Episode' }]}>
+<section class={['card mr-media-hero', { 'mr-wide-hero': item.hasBackdrop, 'mr-music-hero': music, 'mr-episode-hero': item.type === 'Episode' }]}>
   {#key item}
     {#if item.hasBackdrop}<img class="mr-backdrop" src={s.image(item, 'Backdrop', 1440)} alt="">{/if}
   {/key}

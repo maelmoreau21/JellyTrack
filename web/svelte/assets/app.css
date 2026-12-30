@@ -1,59 +1,61 @@
 /* JellyTrack design tokens and base styles.
-   Neutral surfaces, one accent, and colour only where it carries a meaning. */
+   Night blue and cyan, rounded shapes. Each key figure keeps the colour of its icon. */
 
+@font-face { font-family: Sora; src: url('/assets/sora-latin.woff2') format('woff2'); font-weight: 100 800; font-style: normal; font-display: swap; }
+/* Geist draws the letters Sora does not have, such as Cyrillic ones. */
 @font-face { font-family: Geist; src: url('/assets/geist-latin-ext.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+100-2BA, U+2BD-2C5, U+2C7-2CC, U+2CE-2D7, U+2DD-2FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 @font-face { font-family: Geist; src: url('/assets/geist-cyrillic.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+301, U+400-45F, U+490-491, U+4B0-4B1, U+2116; }
 @font-face { font-family: Geist; src: url('/assets/geist-latin.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+20-7E, U+A0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 :root {
   color-scheme: light;
-  --radius: 6px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 8px;
-  --radius-2xl: 12px;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
 
-  --background: #F7F8F9;
-  --foreground: #16191D;
-  --surface-card: #FFFFFF;
-  --surface-soft: #F2F4F6;
-  --surface-nested: #E9ECEF;
+  --background: #E9EFF6;
+  --foreground: #0F1B30;
+  --surface-card: #FBFCFE;
+  --surface-soft: #F0F4F9;
+  --surface-nested: #E1E9F2;
   --surface-raised: #FFFFFF;
-  --primary: #1D66C9;
-  --primary-hover: #17549F;
+  --primary: #0E6E88;
+  --primary-hover: #0A566B;
   --primary-foreground: #FFFFFF;
-  --primary-glow: color-mix(in srgb, var(--primary) 10%, transparent);
-  --secondary: #F2F4F6;
-  --secondary-foreground: #16191D;
-  --muted: #F2F4F6;
-  --muted-foreground: #5B6470;
-  --accent: #14794A;
+  --primary-glow: color-mix(in srgb, var(--primary) 14%, transparent);
+  --secondary: #E1E9F2;
+  --secondary-foreground: #0F1B30;
+  --muted: #F0F4F9;
+  --muted-foreground: #51617A;
+  --accent: #0B7450;
   --accent-foreground: #FFFFFF;
-  --destructive: #C02B2B;
+  --destructive: #B4233A;
   --destructive-foreground: #FFFFFF;
-  --warning: #92600A;
-  --border: #E3E6EA;
-  --border-subtle: #ECEEF1;
-  --border-strong: #CDD2D8;
+  --warning: #8A5800;
+  --border: #D3DDE9;
+  --border-subtle: #E1E9F2;
+  --border-strong: #B7C5D6;
   --input-bg: #FFFFFF;
-  --input-border: #CDD2D8;
-  --ring: #1D66C9;
+  --input-border: #B7C5D6;
+  --ring: #0E6E88;
   --card-shadow: none;
-  --modal-shadow: 0 0 0 1px rgb(16 24 32 / .06), 0 12px 32px -8px rgb(16 24 32 / .22);
-  --sidebar-bg: #F7F8F9;
-  --sidebar-border: #E3E6EA;
-  --header-bg: #F7F8F9;
+  --modal-shadow: 0 0 0 1px rgb(15 27 48 / .08), 0 18px 44px -12px rgb(15 27 48 / .32);
+  --sidebar-bg: #F4F7FB;
+  --sidebar-border: #D3DDE9;
+  --header-bg: #F4F7FB;
 
   /* Chart series, in this fixed order: neighbours stay distinct for colour-blind readers. */
-  --series-1: #257DE0;
-  --series-2: #F47230;
-  --series-3: #00B894;
-  --series-4: #F2A600;
-  --series-5: #EE7FAC;
-  --series-6: #008A17;
-  --series-7: #6A4CE2;
-  --series-8: #EC4647;
+  --series-1: #0891B2;
+  --series-2: #D98A00;
+  --series-3: #7C5CE6;
+  --series-4: #00925A;
+  --series-5: #2F6FE0;
+  --series-6: #E8622A;
+  --series-7: #C93A8C;
+  --series-8: #97921E;
   --chart-1: var(--series-1);
   --chart-2: var(--series-7);
   --chart-3: var(--series-5);
@@ -61,56 +63,58 @@
   --chart-5: var(--series-2);
 
   /* Calendars of plays: one hue, the more there are the further from the page. */
-  --heat-1: #C6DDF7;
-  --heat-2: #8BB9EC;
-  --heat-3: #4A8FDC;
-  --heat-4: #1D5FB4;
+  --heat-1: #BFE4EE;
+  --heat-2: #79C6DA;
+  --heat-3: #2A9DBB;
+  --heat-4: #0B6A84;
+  --violet: #6A45D8;
 }
 
 html.dark {
   color-scheme: dark;
-  --background: #0C0D0F;
-  --foreground: #ECEEF0;
-  --surface-card: #131518;
-  --surface-soft: #1A1D21;
-  --surface-nested: #22262B;
-  --surface-raised: #1A1D21;
-  --primary: #6CABF5;
-  --primary-hover: #8DBEF8;
-  --primary-foreground: #0B1B2E;
-  --secondary: #1A1D21;
-  --secondary-foreground: #ECEEF0;
-  --muted: #1A1D21;
-  --muted-foreground: #98A1AC;
-  --accent: #46B881;
-  --accent-foreground: #08180F;
-  --destructive: #F07171;
-  --destructive-foreground: #2A0909;
-  --warning: #DBA23C;
-  --border: #25292E;
-  --border-subtle: #1E2125;
-  --border-strong: #373D44;
-  --input-bg: #131518;
-  --input-border: #373D44;
-  --ring: #6CABF5;
-  --modal-shadow: 0 0 0 1px rgb(255 255 255 / .06), 0 16px 40px -8px rgb(0 0 0 / .7);
-  --sidebar-bg: #0C0D0F;
-  --sidebar-border: #1E2125;
-  --header-bg: #0C0D0F;
+  --background: #08111F;
+  --foreground: #EAF2FB;
+  --surface-card: #0F1B30;
+  --surface-soft: #14233B;
+  --surface-nested: #1B2C47;
+  --surface-raised: #14233B;
+  --primary: #3FDCF5;
+  --primary-hover: #7BE8F9;
+  --primary-foreground: #062B36;
+  --secondary: #1B2C47;
+  --secondary-foreground: #EAF2FB;
+  --muted: #14233B;
+  --muted-foreground: #9DB0C9;
+  --accent: #34D399;
+  --accent-foreground: #04271A;
+  --destructive: #FB7185;
+  --destructive-foreground: #3D0614;
+  --warning: #FBBF24;
+  --border: #1D2D47;
+  --border-subtle: #17253C;
+  --border-strong: #30456A;
+  --input-bg: #0C1728;
+  --input-border: #2A3E5F;
+  --ring: #3FDCF5;
+  --modal-shadow: 0 0 0 1px rgb(120 160 210 / .16), 0 24px 60px -16px rgb(0 0 0 / .8);
+  --sidebar-bg: #0A1628;
+  --sidebar-border: #1B2A42;
+  --header-bg: #0A1628;
 
-  --series-1: #338CED;
-  --series-2: #E76624;
-  --series-3: #00A888;
-  --series-4: #D28E05;
-  --series-5: #E24D8B;
-  --series-6: #0AAC23;
-  --series-7: #9887EF;
-  --series-8: #EB6263;
+  --series-1: #0FA3BF;
+  --series-2: #D28E05;
+  --series-3: #9887EF;
+  --series-4: #0AAC52;
+  --series-5: #338CED;
+  --series-6: #E76624;
+  --series-7: #D6409F;
+  --series-8: #A8A03A;
 
-  --heat-1: #16304D;
-  --heat-2: #1F4F83;
-  --heat-3: #2E74BE;
-  --heat-4: #63A6F2;
+  --heat-1: #0F3A4B;
+  --heat-2: #12617A;
+  --heat-3: #1594B3;
+  --heat-4: #3FDCF5;
+  --violet: #A78BFA;
 }
 
 /* ==========================================================================
@@ -142,7 +146,7 @@ html.dark {
 
 html, body {
   height: 100%;
-  font-family: Geist, system-ui, "Segoe UI", sans-serif;
+  font-family: Sora, Geist, system-ui, "Segoe UI", sans-serif;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
@@ -2544,25 +2548,6 @@ html.dark .metric-glow-amber {
 }
 
 /* Live Streams Panel Enhanced */
-.live-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 0.75rem;}
-.live-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.5rem 0.85rem; align-items: start; padding: 0.85rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-soft);}
-.live-poster { width: 52px; height: 78px; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-nested);}
-.live-poster.square { height: 52px;}
-.live-poster img { width: 100%; height: 100%; object-fit: cover;}
-.live-info { min-width: 0; display: flex; flex-direction: column; gap: 0.15rem;}
-.live-title { font-size: 16px; font-weight: 600; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
-.live-title:hover { color: var(--primary);}
-.live-sub, .live-who { font-size: 13px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
-.live-who strong { color: var(--foreground); margin-right: 0.4rem;}
-.live-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem;}
-.live-tags .badge { font-size: 12px; white-space: nowrap;}
-.live-actions { display: flex; gap: 0.35rem;}
-.live-actions .btn { width: 34px; height: 34px; padding: 0; justify-content: center;}
-.live-stop:hover { background: var(--destructive); border-color: var(--destructive); color: var(--destructive-foreground);}
-.live-progress { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.6rem; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums;}
-.live-track { flex: 1; height: 6px; border-radius: 999px; background: color-mix(in srgb,var(--foreground) 12%,transparent); overflow: hidden;}
-.live-track > div { height: 100%; border-radius: inherit; background: var(--primary); transition: width 0.4s ease;}
-.live-row.is-paused .live-track > div { background: var(--warning);}
 
 /* Yearly Heatmap */
 .yearly-heatmap-wrapper {
@@ -3082,7 +3067,6 @@ select option, select optgroup {
 /* Fingers need larger targets than a mouse pointer. */
 @media (pointer: coarse) {
   .btn, .form-input, .form-select, .segment-btn, .header-filter-btn, .dash-tab-btn, .time-pill-btn, .page-header .header-filter-btn { min-height: 40px;}
-  .live-actions .btn { width: 40px; height: 40px;}
 }
 @media (max-width: 639px) {
   .system-health-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;}

@@ -228,6 +228,8 @@
     "allServers": "All servers"
   },
   "dashboard": {
+    "topMedia": "Most watched",
+    "topMediaDesc": "By viewing time over the period.",
     "previousYear": "Previous year",
     "nextYear": "Next year",
     "title": "Dashboard",

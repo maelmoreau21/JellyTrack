@@ -47,6 +47,16 @@ export interface TopUser {
   hours?: number;
 }
 
+export interface TopMedia {
+  id: string;
+  serverId: string;
+  jellyfinMediaId: string;
+  title: string;
+  type: string;
+  hours: number;
+  plays: number;
+}
+
 /** GET /api/dashboard */
 export interface DashboardData {
   todayPlays?: number;
@@ -79,6 +89,7 @@ export interface DashboardData {
   serverLoadData?: { time: string; peakStreams?: number }[];
   yearlyHeatmap?: YearlyHeatmap;
   topUsers?: TopUser[];
+  topMedia?: TopMedia[];
 }
 
 export interface TrendingMedia {

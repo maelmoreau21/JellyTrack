@@ -17,19 +17,21 @@
   const media = $derived(`/media/${encodeURIComponent(stream.mediaId || stream.itemId || '')}?serverId=${encodeURIComponent(stream.serverId || '')}`);
   const subtitle = $derived(stream.mediaSubtitle || [stream.seriesName, stream.seasonName].filter(Boolean).join(' — '));
 
-  const poster = $derived.by(() => {
+  function image(type: 'Primary' | 'Backdrop', maxWidth: number): string {
     const id = stream.posterItemId || stream.itemId;
     if (!id) return '';
-    const params = new URLSearchParams({ itemId: id, type: 'Primary', maxWidth: '240' });
+    const params = new URLSearchParams({ itemId: id, type, maxWidth: String(maxWidth) });
     if (stream.serverId) params.set('serverId', stream.serverId);
-    if (stream.itemId && stream.itemId !== id) params.set('fallbackId', stream.itemId);
+    if (maxWidth > 240) params.set('fallback', 'none');
+    else if (stream.itemId && stream.itemId !== id) params.set('fallbackId', stream.itemId);
     return `/api/jellyfin/image?${params}`;
-  });
+  }
+  const poster = $derived(image('Primary', 240));
+  // The picture of an episode is already a wide still of it.
+  const isEpisode = $derived(stream.mediaType === 'Episode');
+  const wideImage = $derived(image(isEpisode ? 'Primary' : 'Backdrop', 1280));
 
-  const posterShape = $derived.by(() => {
-    if (['Audio', 'Track', 'MusicAlbum'].includes(stream.mediaType || '')) return 'square';
-    return stream.mediaType === 'Episode' ? 'wide' : '';
-  });
+  const posterShape = $derived(['Audio', 'Track', 'MusicAlbum'].includes(stream.mediaType || '') ? 'square' : '');
 
   const track = (codec?: string, language?: string) => codec ? `${codec.toUpperCase()}${language ? ` (${language})` : ''}` : '';
   const tracks = $derived([
@@ -39,13 +41,20 @@
 </script>
 
 <article class={['live-row', { 'is-paused': stream.isPaused }]}>
-  <a href={media} data-link class="live-poster {posterShape}" tabindex="-1" aria-hidden="true">
-    {#if poster}<img src={poster} data-hide-on-error alt="">{/if}
-  </a>
+  <!-- The blurred poster stays visible when the media has no wide image. -->
+  <div class="live-backdrop" aria-hidden="true">
+    {#if poster}<img class="live-blur" src={poster} data-hide-on-error alt="">{/if}
+    {#if wideImage}<img src={wideImage} data-hide-on-error alt="">{/if}
+  </div>
+  {#if !isEpisode}
+    <a href={media} data-link class="live-poster {posterShape}" tabindex="-1" aria-hidden="true">
+      {#if poster}<img src={poster} data-hide-on-error alt="">{/if}
+    </a>
+  {/if}
   <div class="live-info">
+    <div class="live-who"><strong>{stream.user || stream.username || t('common.unknown')}</strong><span>{[stream.clientName, stream.device].filter(Boolean).join(' · ')}</span></div>
     <a href={media} data-link class="live-title">{stream.mediaTitle || t('common.unknownMedia')}</a>
     {#if subtitle}<div class="live-sub">{subtitle}</div>{/if}
-    <div class="live-who"><strong>{stream.user || stream.username || t('common.unknown')}</strong><span>{[stream.clientName, stream.device].filter(Boolean).join(' · ')}</span></div>
     <div class="live-tags">
       <MethodBadge {app} method={stream.playMethod} note={tracks} />
       {#if stream.isPaused}<span class="badge badge-warning">{t('ui.playbackPaused')}</span>{/if}

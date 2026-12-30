@@ -41,6 +41,7 @@ async fn statistics_and_maintenance_run_on_postgres() -> Result<(), Box<dyn std:
     let dashboard = get_full_dashboard(db, &filter).await?;
     assert_eq!(dashboard.total_plays, 2);
     assert_eq!(dashboard.top_users.len(), 1);
+    assert_eq!(dashboard.top_media.len(), 1);
     assert_eq!(dashboard.yearly_heatmap.library_types, ["Movie"]);
     assert_eq!(get_cumulative_completion(db, &filter).await?.len(), 1);
     assert_eq!(

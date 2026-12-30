@@ -190,6 +190,8 @@
     "allServers": "Wszystkie serwery"
   },
   "dashboard": {
+    "topMedia": "Najczęściej oglądane",
+    "topMediaDesc": "Według czasu oglądania w okresie.",
     "previousYear": "Poprzedni rok",
     "nextYear": "Następny rok",
     "abandoned": "Porzucone",

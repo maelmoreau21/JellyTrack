@@ -190,6 +190,8 @@
     "allServers": "Todos los servidores"
   },
   "dashboard": {
+    "topMedia": "Lo más visto",
+    "topMediaDesc": "Por tiempo de visionado en el periodo.",
     "previousYear": "Año anterior",
     "nextYear": "Año siguiente",
     "title": "Panel",

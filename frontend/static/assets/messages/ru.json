@@ -190,6 +190,8 @@
     "allServers": "Все серверы"
   },
   "dashboard": {
+    "topMedia": "Самое просматриваемое",
+    "topMediaDesc": "По времени просмотра за период.",
     "previousYear": "Предыдущий год",
     "nextYear": "Следующий год",
     "abandoned": "Брошено",

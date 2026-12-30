@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import Icon from './Icon.svelte';
   import { playMethod } from '../playback/method';
   import { useDashboard } from './context';
   import type { DashboardData } from './types';
@@ -26,21 +27,25 @@
 
 <div class="kpi-strip">
   <div class="kpi">
+    <span class="kpi-icon tone-cyan"><Icon name="play" /></span>
     <span class="kpi-label">{t('dashboard.totalPlays')}</span>
     <span class="kpi-value">{formatNumber(data.totalPlays || data.views || 0)}{@render growth(data.playsGrowth)}</span>
     <span class="kpi-note">{plays}</span>
   </div>
   <a href={history} data-link class="kpi">
+    <span class="kpi-icon tone-amber"><Icon name="clock" /></span>
     <span class="kpi-label">{t('dashboard.globalTime')}</span>
     <span class="kpi-value">{formatHours(data.hoursWatched || Math.round((data.durationMs || 0) / 3600000))}{@render growth(data.hoursGrowth)}</span>
     <span class="kpi-note">{hours}</span>
   </a>
   <div class="kpi">
+    <span class="kpi-icon tone-green"><Icon name="users" /></span>
     <span class="kpi-label">{t('dashboard.activeUsersTitle')}</span>
     <span class="kpi-value">{formatNumber(data.currentActiveUsers ?? 0)}{@render growth(data.activeUsersGrowth)}</span>
     <span class="kpi-note">{users}</span>
   </div>
   <div class="kpi" title={direct.hint}>
+    <span class="kpi-icon tone-violet"><Icon name="monitor" /></span>
     <span class="kpi-label">{direct.label}</span>
     <span class="kpi-value">{data.directPlayPercent || 0} %</span>
     <span class="kpi-note">{t('dashboard.directPlayDesc')}</span>

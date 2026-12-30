@@ -71,12 +71,10 @@
 .u-gap-0_75:not(#_) { gap: 0.75rem;}
 .u-gap-0_9:not(#_) { gap: 0.9rem;}
 .u-gap-1:not(#_) { gap: 1rem;}
-.u-gap-1_25:not(#_) { gap: 1.25rem;}
 .u-gap-1_5:not(#_) { gap: 1.5rem;}
 .u-col-span-1:not(#_) { grid-column: span 1;}
 .u-cols-2:not(#_) { grid-template-columns: repeat(2, minmax(0, 1fr));}
 .u-cols-fit-280:not(#_) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));}
-.u-cols-fit-320:not(#_) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));}
 .u-h-100pct:not(#_) { height: 100%;}
 .u-h-12px:not(#_) { height: 12px;}
 .u-h-140px:not(#_) { height: 140px;}

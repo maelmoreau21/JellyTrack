@@ -190,6 +190,8 @@
     "allServers": "所有服务器"
   },
   "dashboard": {
+    "topMedia": "观看最多",
+    "topMediaDesc": "按所选时段的观看时长排序。",
     "previousYear": "上一年",
     "nextYear": "下一年",
     "abandoned": "已放弃",

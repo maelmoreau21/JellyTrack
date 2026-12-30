@@ -21,6 +21,23 @@ pub(super) struct PlaybackRawRow {
     pub(super) media_type: String,
 }
 
+pub(super) struct TitleRef {
+    pub(super) id: String,
+    pub(super) jellyfin_media_id: String,
+    pub(super) title: String,
+    pub(super) media_type: String,
+}
+
+/// Plays of one title, with the records above it. Those are empty when missing.
+pub(super) struct TitleTotal {
+    pub(super) seconds: i64,
+    pub(super) plays: i64,
+    pub(super) server_id: String,
+    pub(super) media: TitleRef,
+    pub(super) parent: TitleRef,
+    pub(super) grandparent: TitleRef,
+}
+
 #[derive(Default)]
 pub(super) struct UserAgg {
     pub(super) username: String,

@@ -30,6 +30,9 @@
     if (!pending) void loadProviderDetail();
   });
 
+  /** Said only when there is a choice: the header already names the server shown. */
+  const copies = $derived(s.app.State.navigation.multiServer ? item.availableServers || [] : []);
+
   // The local record is usable before the remote provider answers, and stays complete if it never does.
   async function loadProviderDetail() {
     try {
@@ -45,14 +48,14 @@
   }
 </script>
 
-{#if !pending && s.app.State.navigation.multiServer}
-  <section class="card">
-    <h3>{s.t('media.availableOn')}</h3>
-    {#each item.availableServers || [] as server, index}{index ? ' · ' : ''}<a data-link href={`/media/${encodeURIComponent(server.mediaId)}?serverId=${encodeURIComponent(server.serverId)}`}>{server.name}</a>{/each}
-  </section>
-{/if}
 <DetailBreadcrumb {s} {item} episodeCode={record.episodeCode} />
 <DetailHero {s} item={record} {pending} onperson={searchPerson} />
+{#if !pending && copies.length > 1}
+  <p class="mr-available">
+    <span>{s.t('media.availableOn')}</span>
+    {#each copies as server (server.serverId)}<a class="badge" data-link href={`/media/${encodeURIComponent(server.mediaId)}?serverId=${encodeURIComponent(server.serverId)}`}>{server.name}</a>{/each}
+  </p>
+{/if}
 <DetailCredits {s} item={record} onperson={searchPerson} />
 <DetailChildren {s} {item} />
 {#if pending}

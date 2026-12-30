@@ -87,6 +87,27 @@ pub struct DashboardTopUser {
     pub hours: f64,
 }
 
+/// Film, series, album or book ranked by viewing time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardTopMedia {
+    /// Internal media ID.
+    pub id: String,
+    /// Server holding the media.
+    pub server_id: String,
+    /// Jellyfin item ID, for the poster.
+    pub jellyfin_media_id: String,
+    /// Title.
+    pub title: String,
+    /// Jellyfin type (`Movie`, `Series`, `MusicAlbum`...).
+    #[serde(rename = "type")]
+    pub media_type: String,
+    /// Hours watched (rounded to 1 decimal).
+    pub hours: f64,
+    /// Plays in the period.
+    pub plays: i64,
+}
+
 /// Watch hours aggregated by calendar month (`"YYYY_M"`, 0-indexed month).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -228,6 +249,8 @@ pub struct FullDashboardResult {
     pub server_load_data: Vec<DashboardServerLoad>,
     /// Top 5 users by hours watched.
     pub top_users: Vec<DashboardTopUser>,
+    /// Top 5 titles by hours watched; episodes count for their series.
+    pub top_media: Vec<DashboardTopMedia>,
     /// Monthly watch totals.
     pub monthly_watch_data: Vec<DashboardMonthlyPoint>,
     /// Completion distribution (`completed`, `partial`, `abandoned`).
