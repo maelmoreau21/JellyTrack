@@ -12,12 +12,8 @@
     ['pauseCount', 'legend.pause', 'pause'], ['audioChanges', 'legend.audio', 'audio_change'], ['subtitleChanges', 'legend.subtitles', 'subtitle_change'],
     ['seekCount', 'label.seek', 'seek'], ['rewatchCount', 'label.replay', 'replay'], ['speedChangeCount', 'label.speed_change', 'speed_change'], ['stopCount', 'stop', 'stop'],
   ];
-  const SYMBOLS: Record<string, string> = {
-    pause: '⏸', resume: '▶', seek: '⏩', replay: '↶', audio_change: '♫', subtitle_change: 'CC', speed_change: '◴', download: '↓', stop: '■',
-  };
   const t = (key: string, fallback = '') => String(app.I18n.t('logs.' + key) || fallback);
   const eventLabel = (type: string) => t('timeline.label.' + type) || t('timeline.label.default', type);
-  const symbol = (point: TimelinePoint) => SYMBOLS[point.eventType] || '●';
 
   const timeline = $derived(buildTimeline(item, inDialog ? NEARBY_MS : 0));
   const otherEvents = $derived(timeline.events.filter(event => !isKnownEvent(event.eventType)).length);
@@ -65,7 +61,7 @@
         style:left="{point.left}%"
         style:--event-color={point.color}
         title="{eventLabel(point.eventType)} · {clock(point.positionMs)}"
-      >{symbol(point)}{#if point.count > 1}<small>{point.count}</small>{/if}</a>
+      >●{#if point.count > 1}<small>{point.count}</small>{/if}</a>
     {/each}
   </div>
   <div class="profile-timeline-ticks">
@@ -77,7 +73,7 @@
     <div class="profile-event-list">
       {#each timeline.points as point}
         <div>
-          <span class="profile-event-icon" style:color={point.color}>{symbol(point)}</span>
+          <span class="profile-event-icon" style:color={point.color}>●</span>
           <div>
             <b>{eventLabel(point.eventType)}{point.count > 1 ? ' · ' + point.count : ''}</b>
             <p>{app.Utils.formatDateTime(point.createdAt)}</p>

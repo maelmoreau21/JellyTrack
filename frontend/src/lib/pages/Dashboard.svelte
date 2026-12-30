@@ -6,12 +6,12 @@
   import HealthBar from '../components/dashboard/HealthBar.svelte';
   import NetworkTab from '../components/dashboard/NetworkTab.svelte';
   import Overview from '../components/dashboard/Overview.svelte';
-  import Predictions from '../components/dashboard/Predictions.svelte';
   import StreamDialogs from '../components/dashboard/StreamDialogs.svelte';
   import TodayBanner from '../components/dashboard/TodayBanner.svelte';
+  import Trending from '../components/dashboard/Trending.svelte';
   import { setDashboard, type Translate } from '../components/dashboard/context';
   import { LiveFeed } from '../components/dashboard/live-feed.svelte';
-  import type { DashboardData, ServerOption } from '../components/dashboard/types';
+  import type { DashboardData, PredictionsData, ServerOption } from '../components/dashboard/types';
   import { DashboardView, type Tab } from '../components/dashboard/view.svelte';
   import type { App } from '../runtime/app';
 
@@ -33,7 +33,7 @@
   let data = $state.raw<DashboardData>();
   let servers = $state.raw<ServerOption[]>([]);
   let latestRequest = 0;
-  let predictions: Predictions;
+  let predictions = $state.raw<PredictionsData>({});
   let analytics: AnalyticsTab;
   let network: NetworkTab;
   let dialogs: StreamDialogs;
@@ -44,10 +44,17 @@
       const answer = await API.getJSON<DashboardData>(view.dashboardURL());
       if (request !== latestRequest || signal.aborted) return;
       data = answer;
-      void predictions.load();
+      void loadPredictions();
     } catch (error) {
       if (!signal.aborted) Toast.error((error as Error).message || t('ui.loadingFailed'));
     }
+  }
+
+  async function loadPredictions() {
+    try {
+      const answer = await API.getJSON<PredictionsData>('/api/predictions');
+      if (!signal.aborted) predictions = answer;
+    } catch { /* These blocks are optional. */ }
   }
 
   // The optional filter must not delay the dashboard data.
@@ -77,19 +84,15 @@
     else loadTab();
   }
 
-  // Nothing displays the hardware any more, but the page still asks for it as before.
-  const loadHardware = () => API.getJSON('/api/hardware').catch(() => undefined);
-
   function refresh() {
     void feed.loadHealth();
-    void loadHardware();
     void feed.loadStreams();
     void applyFilters();
     Toast.info(t('ui.dataRefreshed'));
   }
 
   onMount(async () => {
-    await Promise.all([loadServers(), feed.loadHealth(), loadHardware(), feed.loadStreams(), loadOverview()]);
+    await Promise.all([loadServers(), feed.loadHealth(), feed.loadStreams(), loadOverview()]);
     if (!signal.aborted) feed.open();
   });
   onDestroy(() => feed.close());
@@ -97,27 +100,28 @@
 
 <DashboardHeader {servers} {data} onfilter={applyFilters} onrefresh={refresh} />
 
-<div id="dash-system-health-container">
-  {#if feed.health}<HealthBar health={feed.health} />{/if}
-</div>
-
-<TodayBanner {data} />
-
-<div class="dashboard-tablist" id="dashboard-tablist">
+<div class="dashboard-tablist tabs" id="dashboard-tablist">
   {#each tabs as { id, label } (id)}
     <button class={['dash-tab-btn', { active: view.tab === id }]} data-tab={id} onclick={() => selectTab(id)}>{label}</button>
   {/each}
 </div>
 
 <div id="tab-content-overview" class={{ hidden: view.tab !== 'overview' }}>
+  <TodayBanner {data} />
   <Overview {data} onmessage={stream => dialogs.askMessage(stream)} onstop={stream => dialogs.askStop(stream)} />
-  <Predictions bind:this={predictions} />
+  {#if predictions.trendingMedia?.length}
+    <div class="u-mt-1_5"><Trending media={predictions.trendingMedia} /></div>
+  {/if}
 </div>
 <div id="tab-content-analytics" class={{ hidden: view.tab !== 'analytics' }}>
-  <AnalyticsTab bind:this={analytics} />
+  <AnalyticsTab bind:this={analytics} {data} peaks={predictions.peakPredictions || []} />
 </div>
 <div id="tab-content-network" class={{ hidden: view.tab !== 'network' }}>
   <NetworkTab bind:this={network} />
 </div>
+
+<footer id="dash-system-health-container">
+  {#if feed.health}<HealthBar health={feed.health} />{/if}
+</footer>
 
 <StreamDialogs bind:this={dialogs} />

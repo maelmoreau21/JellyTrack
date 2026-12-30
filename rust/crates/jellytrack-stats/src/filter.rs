@@ -92,10 +92,26 @@ pub fn configured_timezone() -> Tz {
     location_name().parse::<Tz>().unwrap_or(Tz::UTC)
 }
 
+/// Start of the last `days` calendar days, today included; one day is the last 24 hours.
+pub fn period_start(days: i32, now: DateTime<Tz>) -> Option<DateTime<Tz>> {
+    let tz = now.timezone();
+    let earlier = u64::try_from(days).ok()?;
+    if earlier > 1 {
+        let first = now.date_naive().checked_sub_days(Days::new(earlier - 1))?;
+        return local_midnight(tz, first).ok();
+    }
+    let yesterday = now.date_naive().checked_sub_days(Days::new(1))?;
+    Some(resolve_local_datetime(
+        tz,
+        yesterday.and_time(now.time()),
+        now - chrono::Duration::hours(24),
+    ))
+}
+
 /// Resolves a [`DashboardFilter`] into timezone-aware bounds relative to `now`.
 ///
-/// Days are calendar days in `now`'s timezone, and custom end dates include the
-/// entire selected day (`to + 1 day` exclusive).
+/// Days are calendar days in `now`'s timezone, today included, and custom end dates
+/// include the entire selected day (`to + 1 day` exclusive).
 pub fn time_bounds(filter: &DashboardFilter, now: DateTime<Tz>) -> StatsResult<TimeBounds> {
     let tz = now.timezone();
     let range_name = filter.time_range.trim().to_ascii_lowercase();
@@ -144,21 +160,8 @@ pub fn time_bounds(filter: &DashboardFilter, now: DateTime<Tz>) -> StatsResult<T
         }
     }
 
-    let delta = Days::new(u64::try_from(days).unwrap_or(0));
-    let target_date = now
-        .date_naive()
-        .checked_sub_days(delta)
+    let from = period_start(days, now)
         .ok_or_else(|| StatsError::InvalidTimeRange(filter.time_range.clone()))?;
-
-    let from = if days > 1 {
-        local_midnight(tz, target_date)?
-    } else {
-        resolve_local_datetime(
-            tz,
-            target_date.and_time(now.time()),
-            now - chrono::Duration::hours(24),
-        )
-    };
 
     Ok(TimeBounds {
         start: Some(from),
@@ -424,7 +427,7 @@ mod tests {
         assert_eq!(seven_days.days, 7);
         assert_eq!(
             seven_days.start.map(|d| d.with_timezone(&Utc)),
-            Utc.with_ymd_and_hms(2026, 6, 8, 0, 0, 0).single()
+            Utc.with_ymd_and_hms(2026, 6, 9, 0, 0, 0).single()
         );
 
         assert!(matches!(

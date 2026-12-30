@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use jellytrack_core::config::DatabaseDriver;
 
 pub(crate) use completion::get_cumulative_completion_with_zapping;
-pub use completion::{CompletionEntry, completion_filter_clause, get_cumulative_completion};
+pub use completion::{
+    CompletionEntry, completion_filter_clause, get_cumulative_completion, load_completion_rules,
+};
 
 /// Increments the counter for `key`, allocating the key only on first sight.
 pub(crate) fn bump(counters: &mut HashMap<String, i64>, key: &str) {

@@ -1,9 +1,7 @@
 <script lang="ts">
-  // Overview blocks, in the order chosen by the administrator.
-  import Chart from '../Chart.svelte';
+  // Overview blocks, in the order chosen by the administrator. The rest is in the detailed tab.
   import CardHeader from './CardHeader.svelte';
   import ChartCard from './ChartCard.svelte';
-  import HourCharts from './HourCharts.svelte';
   import Icon from './Icon.svelte';
   import Kpis from './Kpis.svelte';
   import LivePanel from './LivePanel.svelte';
@@ -21,12 +19,12 @@
   } = $props();
 
   // The saved order keeps these numbers. Live playback comes first: it is what people open the dashboard for.
-  const BLOCKS = { kpis: 0, mediaTypes: 1, volumes: 2, libraryPlays: 3, heatmap: 4, usersAndClients: 5, live: 6, hours: 7, habits: 8, serverLoad: 9 };
-  const DEFAULT_ORDER = [6, 0, 1, 2, 3, 4, 5, 7, 8, 9];
+  const BLOCKS = { kpis: 0, mediaTypes: 1, volumes: 2, heatmap: 4, usersAndClients: 5, live: 6 };
+  const DEFAULT_ORDER = [6, 0, 1, 2, 5, 4];
   const ORDER_KEY = 'JellyTrack-dashboard-order';
 
   const context = useDashboard();
-  const { app, t, view } = context;
+  const { app, t } = context;
 
   let order = $state.raw(savedOrder());
   let editing = $state(false);
@@ -39,8 +37,9 @@
   function savedOrder(): number[] {
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(ORDER_KEY) || 'null');
-      const complete = Array.isArray(saved) && saved.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every(id => saved.includes(id));
-      if (complete) return saved;
+      // An order saved when the overview had more blocks still counts for the ones left.
+      const kept = Array.isArray(saved) ? [...new Set<number>(saved)].filter(id => DEFAULT_ORDER.includes(id)) : [];
+      if (kept.length === DEFAULT_ORDER.length) return kept;
     } catch { /* An unreadable order is ignored. */ }
     return DEFAULT_ORDER;
   }
@@ -77,31 +76,6 @@
   </div>
 {/snippet}
 
-{#snippet habits(charts: ReturnType<typeof overviewCharts>)}
-  <div class="u-grid u-cols-fit-320 u-gap-1_25">
-    <div class="chart-card u-col-span-1 u-minw-0">
-      <div class="card-header">
-        <div class="card-title-group u-flex u-row u-justify-space-between u-items-center u-w-100pct">
-          <div>
-            <div class="card-title">{t('dashboard.monthlyTime')}</div>
-            <div class="card-subtitle">{t('dashboard.monthlyTimeDesc')}</div>
-          </div>
-          <div class="u-flex u-items-center u-gap-0_4">
-            <button class="btn btn-secondary btn-sm" id="btn-monthly-prev-year" onclick={() => view.monthlyYear--}>◀</button>
-            <span class="app-chip font-bold" id="monthly-current-year">{view.monthlyYear}</span>
-            <button class="btn btn-secondary btn-sm" id="btn-monthly-next-year" onclick={() => view.monthlyYear++}>▶</button>
-          </div>
-        </div>
-      </div>
-      <div class="chart-wrap u-h-260px">
-        <Chart {app} id="chart-monthly-watch" draw={charts.months} />
-      </div>
-    </div>
-    <ChartCard id="chart-completion-ratio" title={t('dashboard.completionRate')} subtitle={t('dashboard.completionRateDesc')} height={260} draw={charts.completion} />
-    <ChartCard id="chart-client-category" title={t('dashboard.clientFamilies')} subtitle={t('dashboard.clientFamiliesDesc')} height={260} draw={charts.clientFamilies} />
-  </div>
-{/snippet}
-
 <div class="draggable-toolbar">
   <button class={['btn btn-sm', editing ? 'btn-primary' : 'btn-secondary']} id="btn-toggle-draggable-edit" onclick={toggleEditing}>
     <Icon name="grip" />
@@ -129,20 +103,12 @@
               <ChartCard id="chart-composed-trend" title={t('dashboard.volumeHistory')} subtitle={t('dashboard.volumeHistoryDesc')} height={350} draw={blocks.charts.volumes} />
               <ChartCard id="chart-category-pie" title={t('dashboard.categoryBreakdown')} subtitle={t('dashboard.categoryBreakdownDesc')} height={350} draw={blocks.charts.categories} />
             </div>
-          {:else if id === BLOCKS.libraryPlays}
-            <ChartCard id="chart-library-plays" title={t('dashboard.libraryPlays')} subtitle={t('dashboard.libraryPlaysDesc')} height={320} draw={blocks.charts.libraryPlays} />
           {:else if id === BLOCKS.heatmap}
             <YearHeatmap data={blocks.data} />
           {:else if id === BLOCKS.usersAndClients}
             {@render usersAndClients(blocks.data, blocks.charts.platforms)}
-          {:else if id === BLOCKS.live}
-            <LivePanel {onmessage} {onstop} />
-          {:else if id === BLOCKS.hours}
-            <HourCharts charts={blocks.charts} />
-          {:else if id === BLOCKS.habits}
-            {@render habits(blocks.charts)}
           {:else}
-            <ChartCard id="chart-server-load" title={t('dashboard.serverLoad')} subtitle={t('dashboard.serverLoadDesc')} height={280} draw={blocks.charts.serverLoad} />
+            <LivePanel {onmessage} {onstop} />
           {/if}
         </div>
       {/each}

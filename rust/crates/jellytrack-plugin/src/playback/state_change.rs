@@ -2,7 +2,7 @@
 //! `subtitle_change`, `speed_change`).
 
 use chrono::Utc;
-use jellytrack_db::{Database, format_utc};
+use jellytrack_db::{Database, Timestamp, on_pool};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -53,24 +53,17 @@ pub(crate) async fn handle_state_changed(
     let mut metadata = object_value(payload, &["metadata", "Metadata"]);
     let rate = parse_rate(payload, &session, Some(&metadata));
 
-    let playback_id: String = match handler.db() {
-        Database::Sqlite(pool) => sqlx::query_scalar(
-            r#"SELECT COALESCE("playbackId",'') FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#,
-        )
-        .bind(server_id)
-        .bind(&session_id)
-        .fetch_optional(pool)
-        .await?
-        .unwrap_or_default(),
-        Database::Postgres(pool) => sqlx::query_scalar(
-            r#"SELECT COALESCE("playbackId",'') FROM "ActiveStream" WHERE "serverId"=$1 AND "sessionId"=$2"#,
-        )
-        .bind(server_id)
-        .bind(&session_id)
-        .fetch_optional(pool)
-        .await?
-        .unwrap_or_default(),
-    };
+    let playback_sql = handler.db().bind(
+        r#"SELECT COALESCE("playbackId",'') FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#,
+    );
+    let playback_id: String = on_pool!(handler.db(), pool => {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(&*playback_sql))
+            .bind(server_id)
+            .bind(&session_id)
+            .fetch_optional(pool)
+            .await?
+    })
+    .unwrap_or_default();
 
     let mut ticks = integer_value(payload, &["positionTicks", "PositionTicks"]);
     if ticks == 0 {
@@ -130,7 +123,7 @@ pub(crate) async fn handle_state_changed(
             }
         }
 
-        increment_playback_counter(handler.db(), &playback_id, &change, &typ, rate).await?;
+        increment_playback_counter(handler.db(), &playback_id, &typ, rate).await?;
 
         if typ == "speed_change"
             && let Some(r) = rate
@@ -143,38 +136,21 @@ pub(crate) async fn handle_state_changed(
 
         let telemetry_id = Uuid::new_v4().to_string();
         let meta_opt = (!metadata.is_empty()).then(|| json_text(&metadata));
-        let now = Utc::now();
-
-        match handler.db() {
-            Database::Sqlite(pool) => {
-                sqlx::query(
-                    r#"INSERT INTO "TelemetryEvent" ("id","serverId","playbackId","eventType","positionMs","metadata","createdAt") VALUES (?,?,?,?,?,?,?)"#,
-                )
+        let sql = handler.db().bind(
+            r#"INSERT INTO "TelemetryEvent" ("id","serverId","playbackId","eventType","positionMs","metadata","createdAt") VALUES (?,?,?,?,?,?,?)"#,
+        );
+        on_pool!(handler.db(), pool => {
+            sqlx::query(sqlx::AssertSqlSafe(&*sql))
                 .bind(&telemetry_id)
                 .bind(server_id)
                 .bind(&playback_id)
                 .bind(&typ)
                 .bind(position_ms)
                 .bind(meta_opt.as_deref())
-                .bind(format_utc(now))
+                .bind(Timestamp(Utc::now()))
                 .execute(pool)
                 .await?;
-            }
-            Database::Postgres(pool) => {
-                sqlx::query(
-                    r#"INSERT INTO "TelemetryEvent" ("id","serverId","playbackId","eventType","positionMs","metadata","createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)"#,
-                )
-                .bind(&telemetry_id)
-                .bind(server_id)
-                .bind(&playback_id)
-                .bind(&typ)
-                .bind(position_ms)
-                .bind(meta_opt.as_deref())
-                .bind(now)
-                .execute(pool)
-                .await?;
-            }
-        }
+        });
     }
 
     let audio_lang = nullable_string(first_str(&session, &["audioLanguage", "AudioLanguage"]));
@@ -185,20 +161,20 @@ pub(crate) async fn handle_state_changed(
     )));
     let sub_codec = nullable_string(first_str(&session, &["subtitleCodec", "SubtitleCodec"]));
 
-    match handler.db() {
-        Database::Sqlite(pool) => {
-            sqlx::query(
-                r#"UPDATE "ActiveStream"
-                   SET "lastPingAt"=?,
-                       "positionTicks"=CASE WHEN ?>0 THEN ? ELSE "positionTicks" END,
-                       "playbackRate"=COALESCE(?,"playbackRate"),
-                       "audioLanguage"=COALESCE(?,"audioLanguage"),
-                       "audioCodec"=COALESCE(?,"audioCodec"),
-                       "subtitleLanguage"=COALESCE(?,"subtitleLanguage"),
-                       "subtitleCodec"=COALESCE(?,"subtitleCodec")
-                   WHERE "serverId"=? AND "sessionId"=?"#,
-            )
-            .bind(format_utc(Utc::now()))
+    let stream_sql = handler.db().bind(
+        r#"UPDATE "ActiveStream"
+           SET "lastPingAt"=?,
+               "positionTicks"=CASE WHEN ?>0 THEN ? ELSE "positionTicks" END,
+               "playbackRate"=COALESCE(?,"playbackRate"),
+               "audioLanguage"=COALESCE(?,"audioLanguage"),
+               "audioCodec"=COALESCE(?,"audioCodec"),
+               "subtitleLanguage"=COALESCE(?,"subtitleLanguage"),
+               "subtitleCodec"=COALESCE(?,"subtitleCodec")
+           WHERE "serverId"=? AND "sessionId"=?"#,
+    );
+    on_pool!(handler.db(), pool => {
+        sqlx::query(sqlx::AssertSqlSafe(&*stream_sql))
+            .bind(Timestamp(Utc::now()))
             .bind(ticks)
             .bind(ticks)
             .bind(rate)
@@ -210,32 +186,7 @@ pub(crate) async fn handle_state_changed(
             .bind(&session_id)
             .execute(pool)
             .await?;
-        }
-        Database::Postgres(pool) => {
-            sqlx::query(
-                r#"UPDATE "ActiveStream"
-                   SET "lastPingAt"=CURRENT_TIMESTAMP,
-                       "positionTicks"=CASE WHEN $1>0 THEN $2 ELSE "positionTicks" END,
-                       "playbackRate"=COALESCE($3,"playbackRate"),
-                       "audioLanguage"=COALESCE($4,"audioLanguage"),
-                       "audioCodec"=COALESCE($5,"audioCodec"),
-                       "subtitleLanguage"=COALESCE($6,"subtitleLanguage"),
-                       "subtitleCodec"=COALESCE($7,"subtitleCodec")
-                   WHERE "serverId"=$8 AND "sessionId"=$9"#,
-            )
-            .bind(ticks)
-            .bind(ticks)
-            .bind(rate)
-            .bind(audio_lang.as_deref())
-            .bind(audio_codec.as_deref())
-            .bind(sub_lang.as_deref())
-            .bind(sub_codec.as_deref())
-            .bind(server_id)
-            .bind(&session_id)
-            .execute(pool)
-            .await?;
-        }
-    }
+    });
 
     Ok((
         200,
@@ -249,91 +200,48 @@ pub(crate) async fn handle_state_changed(
 async fn increment_playback_counter(
     db: &Database,
     playback_id: &str,
-    change: &str,
     typ: &str,
     rate: Option<f64>,
 ) -> PluginResult<()> {
-    if change == "seek" && typ == "replay" {
-        match db {
-            Database::Sqlite(pool) => {
-                sqlx::query(
-                    r#"UPDATE "PlaybackHistory" SET "seekCount"="seekCount"+1,"rewatchCount"="rewatchCount"+1 WHERE "id"=?"#,
-                )
-                .bind(playback_id)
-                .execute(pool)
-                .await?;
-            }
-            Database::Postgres(pool) => {
-                sqlx::query(
-                    r#"UPDATE "PlaybackHistory" SET "seekCount"="seekCount"+1,"rewatchCount"="rewatchCount"+1 WHERE "id"=$1"#,
-                )
-                .bind(playback_id)
-                .execute(pool)
-                .await?;
-            }
-        }
-        return Ok(());
-    }
     if typ == "speed_change"
-        && let Some(r) = rate
+        && let Some(rate) = rate
     {
-        match db {
-            Database::Sqlite(pool) => {
-                sqlx::query(
-                    r#"UPDATE "PlaybackHistory" SET "speedChangeCount"="speedChangeCount"+1,"maxPlaybackRate"=CASE WHEN COALESCE("maxPlaybackRate",0)<? THEN ? ELSE "maxPlaybackRate" END WHERE "id"=?"#,
-                )
-                .bind(r)
-                .bind(r)
+        let sql = db.bind(
+            r#"UPDATE "PlaybackHistory" SET "speedChangeCount"="speedChangeCount"+1,"maxPlaybackRate"=CASE WHEN COALESCE("maxPlaybackRate",0)<? THEN ? ELSE "maxPlaybackRate" END WHERE "id"=?"#,
+        );
+        on_pool!(db, pool => {
+            sqlx::query(sqlx::AssertSqlSafe(&*sql))
+                .bind(rate)
+                .bind(rate)
                 .bind(playback_id)
                 .execute(pool)
                 .await?;
-            }
-            Database::Postgres(pool) => {
-                sqlx::query(
-                    r#"UPDATE "PlaybackHistory" SET "speedChangeCount"="speedChangeCount"+1,"maxPlaybackRate"=CASE WHEN COALESCE("maxPlaybackRate",0)<$1 THEN $2 ELSE "maxPlaybackRate" END WHERE "id"=$3"#,
-                )
-                .bind(r)
-                .bind(r)
-                .bind(playback_id)
-                .execute(pool)
-                .await?;
-            }
-        }
+        });
         return Ok(());
     }
 
-    let column = match typ {
-        "pause" => Some("pauseCount"),
-        "seek" => Some("seekCount"),
-        "replay" => Some("rewatchCount"),
-        "audio_change" => Some("audioChanges"),
-        "subtitle_change" => Some("subtitleChanges"),
-        "speed_change" => Some("speedChangeCount"),
-        _ => None,
+    let counters: &[&str] = match typ {
+        "pause" => &["pauseCount"],
+        "seek" => &["seekCount"],
+        "replay" => &["seekCount", "rewatchCount"],
+        "audio_change" => &["audioChanges"],
+        "subtitle_change" => &["subtitleChanges"],
+        "speed_change" => &["speedChangeCount"],
+        _ => return Ok(()),
     };
-    if let Some(col) = column {
-        let sql = db.bind(format!(
-            r#"UPDATE "PlaybackHistory" SET "{col}"="{col}"+1 WHERE "id"=?"#
-        ));
-        exec_single_id(db, &sql, playback_id).await?;
-    }
-    Ok(())
-}
-
-async fn exec_single_id(db: &Database, sql: &str, id: &str) -> PluginResult<()> {
-    match db {
-        Database::Sqlite(pool) => {
-            sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(id)
-                .execute(pool)
-                .await?;
-        }
-        Database::Postgres(pool) => {
-            sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(id)
-                .execute(pool)
-                .await?;
-        }
-    }
+    let added = counters
+        .iter()
+        .map(|column| format!(r#""{column}"="{column}"+1"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = db.bind(format!(
+        r#"UPDATE "PlaybackHistory" SET {added} WHERE "id"=?"#
+    ));
+    on_pool!(db, pool => {
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
+            .bind(playback_id)
+            .execute(pool)
+            .await?;
+    });
     Ok(())
 }

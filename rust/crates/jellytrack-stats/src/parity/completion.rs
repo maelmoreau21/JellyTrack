@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use jellytrack_db::Database;
 use jellytrack_db::media::{excluded_libraries_clause, library_name_sql};
+use jellytrack_db::{Database, on_pool};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
@@ -32,7 +32,8 @@ const KNOWN_LIBRARY_KEYS: [&str; 9] = [
 /// Represents one measured `(user, server, media)` completion across all time.
 ///
 /// The selected period chooses which keys are evaluated; progress sums earlier
-/// resumed sessions for the same user, server, and media.
+/// resumed sessions for the same user, server, and media, up to the furthest point they
+/// reached: the first half watched twice is still half a title.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompletionEntry {
@@ -53,7 +54,7 @@ pub struct CompletionEntry {
     pub library: String,
     /// Resulting bucket (`"completed"`, `"partial"`, `"abandoned"`, `"skipped"`).
     pub bucket: String,
-    /// Cumulative watched duration in seconds.
+    /// Watched duration in seconds, never beyond the furthest point reached.
     pub watched_seconds: i64,
     /// Media runtime in milliseconds.
     pub runtime_ms: i64,
@@ -77,6 +78,11 @@ struct CompletionSettings {
     default: CompletionRule,
     #[serde(default)]
     libraries: HashMap<String, CompletionRule>,
+}
+
+/// Rules that are missing or cannot be read leave the default thresholds.
+fn completion_settings(rules_json: &str) -> CompletionSettings {
+    serde_json::from_str(rules_json).unwrap_or_default()
 }
 
 fn completion_thresholds(key: &str, config: &CompletionSettings) -> (f64, f64, f64, bool) {
@@ -132,6 +138,33 @@ fn completion_bucket(percent: f64, key: &str, config: &CompletionSettings) -> &'
     }
 }
 
+/// Seconds watched over several playbacks of one title, up to the furthest point reached.
+/// The duration stands alone when a playback did not record how far it went.
+fn watched_seconds_sql(alias: &str) -> String {
+    let watched = format!(r#"SUM({alias}."durationWatched")"#);
+    let reached = format!(r#"{alias}."maxPositionMs""#);
+    format!(
+        "(CASE WHEN COUNT({reached})=COUNT(*) AND MAX({reached})<{watched}*1000 THEN MAX({reached})/1000 ELSE {watched} END)"
+    )
+}
+
+/// Reads the `completionRules` chosen in the settings; empty when there are none.
+pub async fn load_completion_rules(db: &Database) -> StatsResult<String> {
+    let sql =
+        r#"SELECT CAST("resolutionThresholds" AS TEXT) FROM "GlobalSettings" WHERE "id"='global'"#;
+    let raw: Option<Option<String>> =
+        on_pool!(db, pool => sqlx::query_scalar(sql).fetch_optional(pool).await)
+            .map_err(|err| StatsError::sql("read completion rules", err))?;
+    let settings: serde_json::Value = raw
+        .flatten()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    Ok(settings
+        .get("completionRules")
+        .filter(|rules| rules.is_object())
+        .map_or_else(String::new, ToString::to_string))
+}
+
 fn is_valid_sql_alias(alias: &str) -> bool {
     let mut chars = alias.chars();
     let Some(first) = chars.next() else {
@@ -168,11 +201,7 @@ pub fn completion_filter_clause(
         other => return Err(StatsError::InvalidCompletionBucket(other.to_owned())),
     };
 
-    let config: CompletionSettings = if rules_json.is_empty() {
-        CompletionSettings::default()
-    } else {
-        serde_json::from_str(rules_json)?
-    };
+    let config = completion_settings(rules_json);
 
     let hist = history_alias;
     let media = media_alias;
@@ -212,8 +241,10 @@ pub fn completion_filter_clause(
         ref_where.push_str(&zapping_clause("cp"));
     }
 
-    let measured =
-        format!(r#"SUM(cp."durationWatched") * 100000.0 / NULLIF({media}."durationMs",0)"#);
+    let measured = format!(
+        r#"{watched} * 100000.0 / NULLIF({media}."durationMs",0)"#,
+        watched = watched_seconds_sql("cp")
+    );
     let percent =
         format!("(CASE WHEN {measured}>100 THEN 100 WHEN {measured}<0 THEN 0 ELSE {measured} END)");
     let (completed_sql, partial_sql, abandoned_sql) =
@@ -274,15 +305,16 @@ pub(crate) async fn get_cumulative_completion_with_zapping(
  FROM "PlaybackHistory" p JOIN "Media" m ON m."id"=p."mediaId"
  WHERE {where_sql})
  SELECT scoped."userId",scoped."serverId",m."id",m."jellyfinMediaId",m."title",m."type",
- {lib_sql},COALESCE(NULLIF(m."collectionType",''),m."type"),m."durationMs",CAST(COALESCE(SUM(p."durationWatched"),0) AS BIGINT)
+ {lib_sql},COALESCE(NULLIF(m."collectionType",''),m."type"),m."durationMs",CAST(COALESCE({watched},0) AS BIGINT)
  FROM scoped JOIN "PlaybackHistory" p ON COALESCE(p."userId",'')=scoped."userId" AND p."serverId"=scoped."serverId" AND p."mediaId"=scoped."mediaId"
  JOIN "Media" m ON m."id"=scoped."mediaId"
  WHERE m."durationMs">0{ref_clause}
  GROUP BY scoped."userId",scoped."serverId",m."id",m."serverId",m."parentId",m."jellyfinMediaId",m."title",m."type",m."collectionType",m."libraryName",m."durationMs""#,
         lib_sql = library_name_sql("m", driver),
+        watched = watched_seconds_sql("p"),
     );
     let sql = db.bind(&raw_sql);
-    let config = CompletionSettings::default();
+    let config = completion_settings(&load_completion_rules(db).await?);
 
     let raw_rows = fetch_completion_rows(db, &sql, &cond.params).await?;
     let mut result = Vec::with_capacity(raw_rows.len());

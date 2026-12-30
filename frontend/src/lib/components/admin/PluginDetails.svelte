@@ -39,8 +39,8 @@
       id="ar-heartbeat-chart"
       labels={samples.map(sample => admin.clock(sample.timestamp))}
       series={[
-        { label: p('intervalSeries'), color: '#0ea5e9', data: samples.map(sample => number(sample.intervalSec)) },
-        { label: p('jitterSeries'), color: '#f59e0b', data: samples.map(sample => number(sample.jitterSec)) },
+        { label: p('intervalSeries'), color: 'var(--series-1)', data: samples.map(sample => number(sample.intervalSec)) },
+        { label: p('jitterSeries'), color: 'var(--series-2)', data: samples.map(sample => number(sample.jitterSec)) },
       ]}
     />
   {:else}

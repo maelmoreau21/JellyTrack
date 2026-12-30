@@ -40,12 +40,12 @@ export function baseOptions(): ChartOptions {
       legend: { display: false },
       tooltip: {
         backgroundColor: themeColor('--surface-raised') || '#0f172a', titleColor: foreground, bodyColor: foreground,
-        borderColor: border, borderWidth: 1, cornerRadius: 12,
+        borderColor: border, borderWidth: 1, cornerRadius: 6,
       },
     },
     scales: {
       x: { grid: { display: false }, border: { display: false }, ticks: { color: axis, font: { size: 11 } } },
-      y: { beginAtZero: true, border: { display: false, dash: [3, 3] }, grid: { color: border }, ticks: { color: axis, precision: 0, font: { size: 10 } } },
+      y: { beginAtZero: true, border: { display: false, dash: [3, 3] }, grid: { color: border }, ticks: { color: axis, precision: 0, font: { size: 11 } } },
     },
   };
 }
@@ -53,7 +53,7 @@ export function baseOptions(): ChartOptions {
 export function barConfig(label: string, labels: (string | number)[], values: number[], color: string | string[], options: ChartOptions) {
   return {
     type: 'bar',
-    data: { labels, datasets: [{ label, data: values, backgroundColor: color, borderRadius: 4, maxBarThickness: 48 }] },
+    data: { labels, datasets: [{ label, data: values, backgroundColor: color, borderRadius: 3, maxBarThickness: 28 }] },
     options,
   };
 }

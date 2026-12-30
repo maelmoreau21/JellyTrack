@@ -53,9 +53,9 @@
   }
 </script>
 
-{#snippet card(icon: string, title: string, text: string, content: Snippet)}
+{#snippet card(title: string, text: string, content: Snippet)}
   <div class="card u-mb-1">
-    <div class="card-header"><div class="card-title">{icon} {title}</div></div>
+    <div class="card-header"><div class="card-title">{title}</div></div>
     <p class="text-muted-foreground text-sm u-mb-1">{text}</p>
     {@render content()}
   </div>
@@ -94,6 +94,6 @@
   <h1 class="page-title">{t('ui.databaseMaintenance')}</h1>
   <p class="page-subtitle">{t('ui.occasionalToolsSafeForCompletedPlays')}</p>
 </div></div>
-{@render card('🧹', t('ui.orphanedSessions'), t('ui.closesPlaysLeftOpenAfterA'), orphansAction)}
-{@render card('👥', t('ui.duplicateUsers'), t('ui.findsAccountsWithTheSameName'), duplicatesAction)}
-{@render card('⏱️', t('ui.fragmentedPlays'), t('ui.joinsThePartsOfOneViewing'), consolidateAction)}
+{@render card(t('ui.orphanedSessions'), t('ui.closesPlaysLeftOpenAfterA'), orphansAction)}
+{@render card(t('ui.duplicateUsers'), t('ui.findsAccountsWithTheSameName'), duplicatesAction)}
+{@render card(t('ui.fragmentedPlays'), t('ui.joinsThePartsOfOneViewing'), consolidateAction)}

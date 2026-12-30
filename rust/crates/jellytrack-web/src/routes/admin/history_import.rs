@@ -7,7 +7,9 @@ use axum::extract::rejection::BytesRejection;
 use axum::http::{StatusCode, Uri};
 use axum::response::Response;
 use jellytrack_auth::Principal;
-use jellytrack_backup::{BackupError, HistoryImportOptions, import_history};
+use jellytrack_backup::{
+    BackupError, HistoryImportOptions, count_imported_history, import_history, undo_history_import,
+};
 use jellytrack_stats::filter::configured_timezone;
 use serde_json::json;
 use tracing::error;
@@ -61,6 +63,8 @@ pub async fn import(
     };
 
     if !options.dry_run {
+        // The dashboard must not go on showing the former figures.
+        state.dashboard_cache.clear();
         record_audit(
             &state,
             principal.as_ref().map(|Extension(p)| p),
@@ -73,5 +77,56 @@ pub async fn import(
     json_response(
         StatusCode::OK,
         &json!({ "success": true, "report": report }),
+    )
+}
+
+/// `GET /api/backup/import-history?serverId=...` — counts the playbacks an undo would remove.
+pub async fn count(State(state): State<AppState>, uri: Uri) -> Response {
+    let query = query_map(&uri);
+    let server_id = query.get("serverId").map_or("", String::as_str);
+    match count_imported_history(&state.db, server_id).await {
+        Ok(imported) => json_response(StatusCode::OK, &json!({ "imported": imported })),
+        Err(err) => {
+            error!("imported history cannot be counted: {err}");
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Impossible de compter les lectures importées.",
+            )
+        }
+    }
+}
+
+/// `DELETE /api/backup/import-history?serverId=...` — removes the imported playbacks.
+pub async fn undo(
+    State(state): State<AppState>,
+    principal: Option<Extension<Principal>>,
+    uri: Uri,
+) -> Response {
+    let query = query_map(&uri);
+    let Some(server_id) = query.get("serverId").filter(|id| !id.is_empty()) else {
+        return json_error(StatusCode::BAD_REQUEST, "Serveur manquant.");
+    };
+    let removed = match undo_history_import(&state.db, server_id).await {
+        Ok(removed) => removed,
+        Err(err) => {
+            error!("history import cannot be undone: {err}");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Échec de l’annulation de l’import.",
+            );
+        }
+    };
+    state.dashboard_cache.clear();
+    record_audit(
+        &state,
+        principal.as_ref().map(|Extension(p)| p),
+        "history.import_undone",
+        Some(server_id),
+        Some(&json!({ "removed": removed })),
+    )
+    .await;
+    json_response(
+        StatusCode::OK,
+        &json!({ "success": true, "removed": removed }),
     )
 }

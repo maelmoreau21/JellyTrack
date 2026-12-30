@@ -4,7 +4,7 @@
   import ActionButton from './ActionButton.svelte';
   import { KINDS, type CleanupView, type Kind } from './cleanup.svelte';
   import CleanupTable from './CleanupTable.svelte';
-  import type { Admin, Tone } from './context';
+  import type { Admin } from './context';
   import { glyph } from './icons';
   import Tabs from './Tabs.svelte';
 
@@ -19,7 +19,7 @@
   let search = $state<HTMLInputElement>();
   const { t, bytes } = $derived(admin);
   const suggestions = $derived(view.suggestions);
-  // Every medium found, as on the card of the health page: the table says what its filters hide.
+  // Every medium found: the table says what its filters hide.
   const counts = $derived(Object.fromEntries(KINDS.map(kind => [kind, view.all(kind).length])) as Record<Kind, number>);
   const periods = $derived([
     ['all', t('timeRange.allTime')],
@@ -52,24 +52,12 @@
   });
 </script>
 
-{#snippet metric(title: string, value: string | number, icon: string, tone: Tone | 'ar-cleanup-estimate')}
-  <article class="ar-cleanup-metric {tone}">
-    <span class="ar-cleanup-icon">{@html glyph(icon)}</span>
-    <div><h3>{title}</h3><strong>{value}</strong></div>
-  </article>
-{/snippet}
-
 {#if !view.data}
   <div class="ar-empty" role={view.error ? 'alert' : 'status'}>
     {view.error || t('common.loading')}{#if view.error}<ActionButton action="cleanup-retry" label={t('common.refresh')} onclick={onretry} />{/if}
   </div>
 {:else}
-  <div class="ar-cleanup-metrics">
-    {@render metric(t('ui.estimatedReclaimableSpace'), bytes(view.data.totalRecoverableSizeBytes), 'drive', 'ar-cleanup-estimate')}
-    {@render metric(t('cleanup.ghostMedia'), counts.ghosts, 'ghost', 'ar-red')}
-    {@render metric(t('cleanup.abandonedMedia'), counts.abandoned, 'heartCrack', 'ar-amber')}
-    {@render metric(t('ui.duplicatesDetected'), counts.duplicates, 'copy', 'ar-blue')}
-  </div>
+  <p class="ar-cleanup-total">{@html glyph('drive')}<span>{t('ui.estimatedReclaimableSpace')}</span><strong>{bytes(view.data.totalRecoverableSizeBytes)}</strong></p>
   <Tabs
     name="cleanup"
     selected={view.kind}

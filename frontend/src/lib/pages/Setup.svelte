@@ -36,7 +36,6 @@
 <div class="setup-container">
   <div class="setup-card">
     <div class="setup-card-header">
-      <div class="setup-icon-box">🔌</div>
       <div>
         <h1 class="u-fs-1_4 u-fw-800 u-m-0">{t('ui.firstSetup')}</h1>
         <p class="u-fs-0_84 u-muted u-m-0_3-0-0">{t('ui.connectYourJellyfinServerToGet')}</p>

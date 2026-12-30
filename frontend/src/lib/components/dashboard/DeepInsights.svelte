@@ -12,7 +12,6 @@
 
   const context = useDashboard();
   const { app: { I18n, Utils }, t, view } = context;
-  const GENRE_COLORS = ['#38bdf8', '#22c55e', '#a855f7', '#f59e0b', '#ec4899', '#06b6d4', '#eab308', '#ef4444', '#6366f1', '#14b8a6'];
 
   const charts = $derived(deepCharts(context, data));
   const genres = $derived(data.topGenres || []);
@@ -80,7 +79,7 @@
                 <span class="u-fs-0_75 u-muted u-ml-0_5 u-font-monospace">{I18n.tn('count.plays', genre.plays)} · {Utils.formatHours(genre.duration)}</span>
               </div>
               <div class="u-h-6px u-bg-track u-round-999px u-overflow-hidden">
-                <div class="u-h-100pct u-round-999px u-animate-width" style:width={percent(Math.round((genre.plays / mostPlayed) * 100))} style:background={GENRE_COLORS[index % GENRE_COLORS.length]}></div>
+                <div class="u-h-100pct u-round-999px u-animate-width" style:width={percent(Math.round((genre.plays / mostPlayed) * 100))} style:background="var(--series-1)"></div>
               </div>
             </div>
           </a>

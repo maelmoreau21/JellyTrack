@@ -1,6 +1,6 @@
 //! `PlaybackStart` event handler.
 
-use jellytrack_db::Database;
+use jellytrack_db::on_pool;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -8,7 +8,7 @@ use super::active_stream::{
     ActiveStreamUpsert, count_active_stream, leave_tracked_session, upsert_active_stream,
 };
 use super::resume::{PlaybackTarget, open_session_playback};
-use super::{resolve_geo, to_pg_i32};
+use super::{clamp_i32, resolve_geo};
 use crate::catalogue::{infer_library, is_library_excluded, upsert_media, upsert_user};
 use crate::error::PluginResult;
 use crate::events::PluginHandler;
@@ -150,22 +150,22 @@ pub(crate) async fn handle_playback_start(
         let playback_rate = parse_rate(&session, &session, None);
         let fps = transcode_rate(&session);
 
-        match handler.db() {
-            Database::Sqlite(pool) => {
-                sqlx::query(
-                    r#"UPDATE "PlaybackHistory"
-                       SET "endedAt"=NULL,"playMethod"=?,"clientName"=?,"deviceName"=?,"ipAddress"=?,
-                           "country"=COALESCE(?,"country"),"city"=COALESCE(?,"city"),
-                           "bitrate"=COALESCE(?,"bitrate"),"audioLanguage"=?,"audioCodec"=?,"subtitleLanguage"=?,"subtitleCodec"=?
-                       WHERE "id"=?"#,
-                )
+        let sql = handler.db().bind(
+            r#"UPDATE "PlaybackHistory"
+               SET "endedAt"=NULL,"playMethod"=?,"clientName"=?,"deviceName"=?,"ipAddress"=?,
+                   "country"=COALESCE(?,"country"),"city"=COALESCE(?,"city"),
+                   "bitrate"=COALESCE(?,"bitrate"),"audioLanguage"=?,"audioCodec"=?,"subtitleLanguage"=?,"subtitleCodec"=?
+               WHERE "id"=?"#,
+        );
+        on_pool!(handler.db(), pool => {
+            sqlx::query(sqlx::AssertSqlSafe(&*sql))
                 .bind(&play_method)
                 .bind(client_opt.as_deref())
                 .bind(device_opt.as_deref())
                 .bind(ip.as_deref())
                 .bind(country.as_deref())
                 .bind(city.as_deref())
-                .bind(nullable_int(bitrate))
+                .bind(nullable_int(bitrate).map(clamp_i32))
                 .bind(audio_lang.as_deref())
                 .bind(audio_codec.as_deref())
                 .bind(sub_lang.as_deref())
@@ -173,31 +173,7 @@ pub(crate) async fn handle_playback_start(
                 .bind(&playback_id)
                 .execute(pool)
                 .await?;
-            }
-            Database::Postgres(pool) => {
-                sqlx::query(
-                    r#"UPDATE "PlaybackHistory"
-                       SET "endedAt"=NULL,"playMethod"=$1,"clientName"=$2,"deviceName"=$3,"ipAddress"=$4,
-                           "country"=COALESCE($5,"country"),"city"=COALESCE($6,"city"),
-                           "bitrate"=COALESCE($7,"bitrate"),"audioLanguage"=$8,"audioCodec"=$9,"subtitleLanguage"=$10,"subtitleCodec"=$11
-                       WHERE "id"=$12"#,
-                )
-                .bind(&play_method)
-                .bind(client_opt.as_deref())
-                .bind(device_opt.as_deref())
-                .bind(ip.as_deref())
-                .bind(country.as_deref())
-                .bind(city.as_deref())
-                .bind(nullable_int(bitrate).map(to_pg_i32))
-                .bind(audio_lang.as_deref())
-                .bind(audio_codec.as_deref())
-                .bind(sub_lang.as_deref())
-                .bind(sub_codec.as_deref())
-                .bind(&playback_id)
-                .execute(pool)
-                .await?;
-            }
-        }
+        });
 
         upsert_active_stream(
             handler.db(),

@@ -1,12 +1,12 @@
 //! Shared `ActiveStream` persistence helpers for playback session handlers.
 
 use chrono::Utc;
-use jellytrack_db::{Database, format_utc};
+use jellytrack_db::{Database, Timestamp, on_pool};
 use serde_json::Value;
 
 use crate::catalogue::ignored_library_response;
 use crate::error::PluginResult;
-use crate::playback::to_pg_i32;
+use crate::playback::clamp_i32;
 
 pub(crate) struct ActiveStreamUpsert<'a> {
     pub stream_id: &'a str,
@@ -58,49 +58,36 @@ pub(crate) async fn upsert_active_stream(
     db: &Database,
     row: &ActiveStreamUpsert<'_>,
 ) -> PluginResult<()> {
-    let now = Utc::now();
-    // Both drivers bind the same columns; only `bitrate` (`INTEGER` is 64-bit on
-    // SQLite but 32-bit on PostgreSQL) and the timestamps differ. SQLite compares
-    // timestamps as text, so they must not come from CURRENT_TIMESTAMP, whose
-    // format sorts differently from RFC 3339.
-    macro_rules! upsert {
-        ($pool:expr, $bitrate:expr, $now:expr) => {
-            sqlx::query(sqlx::AssertSqlSafe(db.bind(UPSERT_ACTIVE_STREAM)))
-                .bind(row.stream_id)
-                .bind(row.server_id)
-                .bind(row.session_id)
-                .bind(row.user_id)
-                .bind(row.media_id)
-                .bind(row.playback_id)
-                .bind(row.play_method)
-                .bind(row.client)
-                .bind(row.device)
-                .bind(row.ip)
-                .bind(row.country)
-                .bind(row.city)
-                .bind($bitrate)
-                .bind(row.position)
-                .bind(row.video_codec)
-                .bind(row.audio_codec)
-                .bind(row.audio_lang)
-                .bind(row.sub_lang)
-                .bind(row.sub_codec)
-                .bind(row.playback_rate)
-                .bind(row.fps)
-                .bind($now)
-                .bind($now)
-                .execute($pool)
-                .await?
-        };
-    }
-    match db {
-        Database::Sqlite(pool) => {
-            upsert!(pool, row.bitrate, format_utc(now));
-        }
-        Database::Postgres(pool) => {
-            upsert!(pool, row.bitrate.map(to_pg_i32), now);
-        }
-    }
+    let now = Timestamp(Utc::now());
+    let sql = db.bind(UPSERT_ACTIVE_STREAM);
+    on_pool!(db, pool => {
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
+            .bind(row.stream_id)
+            .bind(row.server_id)
+            .bind(row.session_id)
+            .bind(row.user_id)
+            .bind(row.media_id)
+            .bind(row.playback_id)
+            .bind(row.play_method)
+            .bind(row.client)
+            .bind(row.device)
+            .bind(row.ip)
+            .bind(row.country)
+            .bind(row.city)
+            .bind(row.bitrate.map(clamp_i32))
+            .bind(row.position)
+            .bind(row.video_codec)
+            .bind(row.audio_codec)
+            .bind(row.audio_lang)
+            .bind(row.sub_lang)
+            .bind(row.sub_codec)
+            .bind(row.playback_rate)
+            .bind(row.fps)
+            .bind(now)
+            .bind(now)
+            .execute(pool)
+            .await?;
+    });
     Ok(())
 }
 
@@ -109,50 +96,35 @@ pub(crate) async fn count_active_stream(
     server_id: &str,
     session_id: &str,
 ) -> PluginResult<i64> {
-    let count: i64 = match db {
-        Database::Sqlite(pool) => {
-            sqlx::query_scalar(
-                r#"SELECT COUNT(*) FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#,
-            )
+    let sql =
+        db.bind(r#"SELECT COUNT(*) FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#);
+    let count: i64 = on_pool!(db, pool => {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(&*sql))
             .bind(server_id)
             .bind(session_id)
             .fetch_one(pool)
             .await?
-        }
-        Database::Postgres(pool) => {
-            sqlx::query_scalar(
-                r#"SELECT COUNT(*) FROM "ActiveStream" WHERE "serverId"=$1 AND "sessionId"=$2"#,
-            )
-            .bind(server_id)
-            .bind(session_id)
-            .fetch_one(pool)
-            .await?
-        }
-    };
+    });
     Ok(count)
 }
+
+/// Forgets a session; its playback stays in the history.
+pub(crate) const DELETE_ACTIVE_STREAM: &str =
+    r#"DELETE FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#;
 
 pub(crate) async fn delete_active_stream(
     db: &Database,
     server_id: &str,
     session_id: &str,
 ) -> PluginResult<()> {
-    match db {
-        Database::Sqlite(pool) => {
-            sqlx::query(r#"DELETE FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#)
-                .bind(server_id)
-                .bind(session_id)
-                .execute(pool)
-                .await?;
-        }
-        Database::Postgres(pool) => {
-            sqlx::query(r#"DELETE FROM "ActiveStream" WHERE "serverId"=$1 AND "sessionId"=$2"#)
-                .bind(server_id)
-                .bind(session_id)
-                .execute(pool)
-                .await?;
-        }
-    }
+    let sql = db.bind(DELETE_ACTIVE_STREAM);
+    on_pool!(db, pool => {
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
+            .bind(server_id)
+            .bind(session_id)
+            .execute(pool)
+            .await?;
+    });
     Ok(())
 }
 
@@ -162,44 +134,24 @@ pub(crate) async fn leave_tracked_session(
     server_id: &str,
     session_id: &str,
 ) -> PluginResult<(u16, Value)> {
-    let now = Utc::now();
-    match db {
-        Database::Sqlite(pool) => {
-            let mut tx = pool.begin().await?;
-            sqlx::query(
-                r#"UPDATE "PlaybackHistory" SET "endedAt"=? WHERE "endedAt" IS NULL AND "id" IN (SELECT "playbackId" FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?)"#,
-            )
-            .bind(format_utc(now))
+    let close = db.bind(
+        r#"UPDATE "PlaybackHistory" SET "endedAt"=? WHERE "endedAt" IS NULL AND "id" IN (SELECT "playbackId" FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?)"#,
+    );
+    let forget = db.bind(DELETE_ACTIVE_STREAM);
+    on_pool!(db, pool => {
+        let mut tx = pool.begin().await?;
+        sqlx::query(sqlx::AssertSqlSafe(&*close))
+            .bind(Timestamp(Utc::now()))
             .bind(server_id)
             .bind(session_id)
             .execute(&mut *tx)
             .await?;
-
-            sqlx::query(r#"DELETE FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#)
-                .bind(server_id)
-                .bind(session_id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-        }
-        Database::Postgres(pool) => {
-            let mut tx = pool.begin().await?;
-            sqlx::query(
-                r#"UPDATE "PlaybackHistory" SET "endedAt"=$1 WHERE "endedAt" IS NULL AND "id" IN (SELECT "playbackId" FROM "ActiveStream" WHERE "serverId"=$2 AND "sessionId"=$3)"#,
-            )
-            .bind(now)
+        sqlx::query(sqlx::AssertSqlSafe(&*forget))
             .bind(server_id)
             .bind(session_id)
             .execute(&mut *tx)
             .await?;
-
-            sqlx::query(r#"DELETE FROM "ActiveStream" WHERE "serverId"=$1 AND "sessionId"=$2"#)
-                .bind(server_id)
-                .bind(session_id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-        }
-    }
+        tx.commit().await?;
+    });
     Ok(ignored_library_response())
 }

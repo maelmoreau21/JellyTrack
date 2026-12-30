@@ -5,14 +5,14 @@ import type { MediaDetail, TelemetryEvent } from './types';
 
 export const eventTypes = ['stop', 'download', 'pause', 'seek', 'replay', 'speed_change', 'audio_change', 'subtitle_change'];
 export const eventColors: Record<string, string> = {
-  stop: '#ef4444',
-  pause: '#eab308',
-  seek: '#f97316',
-  replay: '#22c55e',
-  speed_change: '#3b82f6',
-  download: '#8b5cf6',
-  audio_change: '#a855f7',
-  subtitle_change: '#06b6d4',
+  stop: 'var(--series-8)',
+  pause: 'var(--series-4)',
+  seek: 'var(--series-2)',
+  replay: 'var(--series-6)',
+  speed_change: 'var(--series-1)',
+  download: 'var(--series-7)',
+  audio_change: 'var(--series-5)',
+  subtitle_change: 'var(--series-3)',
 };
 const SLICES = 50;
 

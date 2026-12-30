@@ -34,13 +34,14 @@ pub use error::{StatsError, StatsResult};
 pub use filter::{
     AnalyticsConditions, DashboardFilter, SqlParam, TimeBounds, analytics_conditions,
     bind_postgres_query, bind_sqlite_query, configured_timezone, filter_exclusion_conditions,
-    local_hour_expr, local_midnight, media_type_condition, playback_conditions, time_bounds,
+    local_hour_expr, local_midnight, media_type_condition, period_start, playback_conditions,
+    time_bounds,
 };
 pub use history::zapping_clause;
 pub use parity::{
     CompletionEntry, completion_filter_clause, date_comparison_clause, get_cumulative_completion,
-    heatmap_bucket_expr, invalid_telemetry_token, normalize_language_tag, round_decimals,
-    visual_telemetry,
+    heatmap_bucket_expr, invalid_telemetry_token, load_completion_rules, normalize_language_tag,
+    round_decimals, visual_telemetry,
 };
 pub use stats::{
     CreditStatItem, HeatmapCell, MetadataAuditResult, PredictionsResult, get_metadata_audit,

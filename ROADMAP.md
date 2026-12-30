@@ -7,7 +7,17 @@ plugin 2.2.2.0.
 
 - **Import d'un ancien historique** : Paramètres > Sauvegardes ajoute les lectures de
   Playback Reporting (base ou `.tsv`) et de Jellystat (`.json` ou `.jsonl`). Un aperçu
-  précède l'import et une lecture déjà enregistrée n'est pas comptée deux fois.
+  précède l'import, une lecture déjà enregistrée n'est pas comptée deux fois, et un
+  import peut être annulé.
+- **Chiffres plus justes** : le temps passé en pause avant de quitter ne compte plus,
+  « 7 derniers jours » couvre 7 jours, et un titre n'est terminé que si sa fin a été
+  atteinte (migration 014). Les seuils réglés dans Paramètres > Médias s'appliquent
+  aussi aux graphiques.
+- **Nouvelle interface** : surfaces neutres, une seule couleur d'accent, menu rangé par
+  thème, chiffres clés en bande, graphiques lisibles par les daltoniens. Les couleurs,
+  tailles et rayons viennent de jetons communs (`app.css`, `components.css`).
+- **Écrans allégés** : tableau de bord recentré sur l'essentiel, page Santé sans
+  répétition, page « introuvable », et textes et styles inutilisés retirés.
 - **Serveur entièrement en Rust** : le code Go est retiré. Mêmes adresses, mêmes
   réglages, même base et mêmes sauvegardes. Les réponses sont comparées entre SQLite
   et PostgreSQL à chaque passage de la CI ([architecture](rust/ARCHITECTURE.md),

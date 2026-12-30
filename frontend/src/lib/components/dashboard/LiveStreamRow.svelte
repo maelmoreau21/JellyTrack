@@ -1,5 +1,6 @@
 <script lang="ts">
   import MethodBadge from '../playback/MethodBadge.svelte';
+  import Icon from './Icon.svelte';
   import { useDashboard } from './context';
   import type { LiveStream } from './types';
 
@@ -30,10 +31,10 @@
     return stream.mediaType === 'Episode' ? 'wide' : '';
   });
 
-  const track = (symbol: string, codec?: string, language?: string) => codec ? `${symbol} ${codec.toUpperCase()}${language ? ` (${language})` : ''}` : '';
+  const track = (codec?: string, language?: string) => codec ? `${codec.toUpperCase()}${language ? ` (${language})` : ''}` : '';
   const tracks = $derived([
-    track('🔊', stream.audioCodec, stream.audioLanguage),
-    track('💬', stream.subtitleCodec, stream.subtitleLanguage),
+    track(stream.audioCodec, stream.audioLanguage),
+    track(stream.subtitleCodec, stream.subtitleLanguage),
   ].filter(Boolean).join(' • '));
 </script>
 
@@ -47,9 +48,9 @@
     <div class="live-who"><strong>{stream.user || stream.username || t('common.unknown')}</strong><span>{[stream.clientName, stream.device].filter(Boolean).join(' · ')}</span></div>
     <div class="live-tags">
       <MethodBadge {app} method={stream.playMethod} note={tracks} />
-      {#if stream.isPaused}<span class="badge badge-warning">⏸ {t('ui.playbackPaused')}</span>{/if}
+      {#if stream.isPaused}<span class="badge badge-warning">{t('ui.playbackPaused')}</span>{/if}
       {#if stream.versionName}<span class="badge badge-info">{stream.versionName}</span>{/if}
-      {#if State.navigation.multiServer}<span class="badge badge-info">{[stream.serverName || stream.serverId, serverStatus].filter(Boolean).join(' · ')}</span>{/if}
+      {#if State.navigation.multiServer}<span class="badge">{[stream.serverName || stream.serverId, serverStatus].filter(Boolean).join(' · ')}</span>{/if}
     </div>
   </div>
   <div class="live-actions">
@@ -63,7 +64,7 @@
       title={t('ui.showAPopUpOnThe')}
       aria-label={t('ui.showAPopUpOnThe')}
       onclick={onmessage}
-    >💬</button>
+    ><Icon name="message" /></button>
     {#if State.user?.isAdmin}
       <button
         class="btn btn-secondary btn-sm live-stop"
@@ -74,7 +75,7 @@
         title={t('ui.endTheSession')}
         aria-label={t('ui.endTheSession')}
         onclick={onstop}
-      >✕</button>
+      ><Icon name="close" /></button>
     {/if}
   </div>
   <div class="live-progress">

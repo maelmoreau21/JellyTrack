@@ -337,7 +337,7 @@ mod tests {
         let postgres_versions = embedded_migration_versions(DatabaseDriver::Postgres).unwrap();
         assert_eq!(
             sqlite_versions,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
         );
         assert_eq!(postgres_versions, sqlite_versions);
     }

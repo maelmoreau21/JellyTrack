@@ -2,7 +2,6 @@
   // Title, filters by media, server and period, and the refresh button.
   import Icon from './Icon.svelte';
   import { useDashboard } from './context';
-  import type { icons } from './icons';
   import type { DashboardData, ServerOption } from './types';
 
   let { servers, data, onfilter, onrefresh }: {
@@ -15,12 +14,12 @@
   const { app, t, view, feed } = useDashboard();
   const { State, Utils, I18n, Toast, Modal } = app;
 
-  const mediaButtons: { type: string; icon: keyof typeof icons; label: string }[] = [
-    { type: '', icon: 'filter', label: t('common.all') },
-    { type: 'Movie', icon: 'film', label: t('media.movies') },
-    { type: 'Series', icon: 'tv', label: t('media.series') },
-    { type: 'Audio', icon: 'music', label: t('media.music') },
-    { type: 'Book', icon: 'openBook', label: t('media.books') },
+  const mediaButtons: { type: string; label: string }[] = [
+    { type: '', label: t('common.all') },
+    { type: 'Movie', label: t('media.movies') },
+    { type: 'Series', label: t('media.series') },
+    { type: 'Audio', label: t('media.music') },
+    { type: 'Book', label: t('media.books') },
   ];
   const ranges = [
     { value: '1d', label: t('timeRange.last24h') },
@@ -28,7 +27,7 @@
     { value: '30d', label: t('timeRange.last30d') },
     { value: '90d', label: t('timeRange.90d') },
     { value: '365d', label: t('timeRange.365d') },
-    { value: 'all', label: t('common.all') },
+    { value: 'all', label: t('timeRange.allTime') },
     { value: 'custom', label: t('timeRange.custom') },
   ];
   const serverButtons = $derived(servers.length > 1 ? [
@@ -101,51 +100,34 @@
   </div>
 {/snippet}
 
-<div class="page-header dashboard-header">
-  <div class="page-header-left">
-    <h1 class="page-title">{t('dashboard.title')}</h1>
-    <div class="header-filter-bar" id="dash-media-filter">
-      {#each mediaButtons as { type, icon, label } (type)}
-        <button class={['header-filter-btn', { active: view.isMediaActive(type) }]} data-type={type} aria-pressed={view.isMediaActive(type)} onclick={() => toggleMedia(type)}>
-          <Icon name={icon} />
-          <span>{label}</span>
-        </button>
-      {/each}
-    </div>
-    <div id="dash-server-filter-container" class="header-filter-bar u-inline-flex" hidden={!serverButtons.length}>
-      {#each serverButtons as { id, name }, index (index)}
-        <button class={['header-filter-btn', { active: view.isServerActive(id) }]} data-server-id={id} aria-pressed={view.isServerActive(id)} onclick={() => toggleServer(id)}>
-          <Icon name={index ? 'server' : 'filter'} />
-          <span>{name}</span>
-        </button>
-      {/each}
-    </div>
-  </div>
-  {#if data && State.navigation.multiServer}
-    <section id="dash-server-comparison" class="card">
-      <h3>{t('ui.activityByServer')}</h3>
-      {#each data.serverActivity || [] as row, index (index)}
-        <p>{row.name} · {I18n.tn('count.plays', row.plays)} · {Utils.formatHours(row.hours)}</p>
-      {/each}
-    </section>
-  {/if}
+<header class="page-header dashboard-header">
+  <h1 class="page-title">{t('dashboard.title')}</h1>
   <div class="page-header-right">
     <select id="dash-time-select" class="form-input" aria-label={t('timeRange.period')} value={view.range} onchange={rangeSelected}>
-      <option value="1d">{t('timeRange.last24h')}</option>
-      <option value="7d">{t('timeRange.last7d')}</option>
-      <option value="30d">{t('timeRange.last30d')}</option>
-      <option value="all">{t('timeRange.allTime')}</option>
-      <option value="custom">{t('timeRange.custom')}</option>
-      <option value="90d">{t('timeRange.90d')}</option>
-      <option value="365d">{t('timeRange.365d')}</option>
+      {#each ranges as { value, label } (value)}<option {value}>{label}</option>{/each}
     </select>
-    <div class="time-pills-bar hidden" id="dash-time-range">
-      {#each ranges as { value, label } (value)}
-        <button class={['time-pill-btn', { active: view.range === value }]} data-range={value} onclick={() => chooseRange(value)}>{label}</button>
-      {/each}
-    </div>
-    <button class="btn btn-secondary btn-sm" id="btn-refresh-dashboard" title={t('ui.refreshData')} onclick={onrefresh}>
+    <button class="btn btn-secondary btn-icon" id="btn-refresh-dashboard" title={t('ui.refreshData')} aria-label={t('ui.refreshData')} onclick={onrefresh}>
       <Icon name="refresh" />
     </button>
   </div>
+</header>
+
+<div class="toolbar">
+  <div class="segmented" id="dash-media-filter">
+    {#each mediaButtons as { type, label } (type)}
+      <button class={{ active: view.isMediaActive(type) }} data-type={type} aria-pressed={view.isMediaActive(type)} onclick={() => toggleMedia(type)}>{label}</button>
+    {/each}
+  </div>
+  <div id="dash-server-filter-container" class="segmented" hidden={!serverButtons.length}>
+    {#each serverButtons as { id, name } (id)}
+      <button class={{ active: view.isServerActive(id) }} data-server-id={id} aria-pressed={view.isServerActive(id)} onclick={() => toggleServer(id)}>{name}</button>
+    {/each}
+  </div>
+  {#if data && State.navigation.multiServer}
+    <div id="dash-server-comparison" class="toolbar-note" role="group" aria-label={t('ui.activityByServer')}>
+      {#each data.serverActivity || [] as row, index (index)}
+        <span><strong>{row.name}</strong> {I18n.tn('count.plays', row.plays)}, {Utils.formatHours(row.hours)}</span>
+      {/each}
+    </div>
+  {/if}
 </div>

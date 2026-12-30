@@ -1,12 +1,12 @@
 //! `PlaybackStop` and `SessionEnded` event handlers.
 
 use chrono::Utc;
-use jellytrack_db::{Database, format_utc, parse_time};
+use jellytrack_db::{Timestamp, on_pool, parse_time};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::active_stream::delete_active_stream;
-use super::to_pg_i32;
+use super::active_stream::{DELETE_ACTIVE_STREAM, delete_active_stream};
+use super::is_paused;
 use crate::error::PluginResult;
 use crate::events::PluginHandler;
 use crate::payload::{
@@ -15,11 +15,11 @@ use crate::payload::{
 
 type EndStreamRow = (
     Option<String>,
-    String,
     Option<i64>,
     Option<String>,
     Option<i64>,
     Option<String>,
+    Option<i64>,
 );
 
 /// Processes `PlaybackStop` or `SessionEnded`.
@@ -49,36 +49,22 @@ pub(crate) async fn handle_playback_end(
         position = integer_value(&session, &["positionTicks", "PositionTicks"]);
     }
 
-    let row: Option<EndStreamRow> = match handler.db() {
-        Database::Sqlite(pool) => {
-            sqlx::query_as(
-                r#"SELECT a."playbackId",a."userId",a."positionTicks",a."lastPingAt",m."durationMs",p."endedAt"
-                   FROM "ActiveStream" a
-                   LEFT JOIN "Media" m ON m."id"=a."mediaId"
-                   LEFT JOIN "PlaybackHistory" p ON p."id"=a."playbackId"
-                   WHERE a."serverId"=? AND a."sessionId"=?"#,
-            )
+    let row_sql = handler.db().bind(
+        r#"SELECT a."playbackId",a."positionTicks",CAST(a."lastPingAt" AS TEXT),m."durationMs",CAST(p."endedAt" AS TEXT),CAST(p."durationWatched" AS BIGINT)
+           FROM "ActiveStream" a
+           LEFT JOIN "Media" m ON m."id"=a."mediaId"
+           LEFT JOIN "PlaybackHistory" p ON p."id"=a."playbackId"
+           WHERE a."serverId"=? AND a."sessionId"=?"#,
+    );
+    let row: Option<EndStreamRow> = on_pool!(handler.db(), pool => {
+        sqlx::query_as(sqlx::AssertSqlSafe(&*row_sql))
             .bind(server_id)
             .bind(&session_id)
             .fetch_optional(pool)
             .await?
-        }
-        Database::Postgres(pool) => {
-            sqlx::query_as(
-                r#"SELECT a."playbackId",a."userId",a."positionTicks",a."lastPingAt"::text,m."durationMs",p."endedAt"::text
-                   FROM "ActiveStream" a
-                   LEFT JOIN "Media" m ON m."id"=a."mediaId"
-                   LEFT JOIN "PlaybackHistory" p ON p."id"=a."playbackId"
-                   WHERE a."serverId"=$1 AND a."sessionId"=$2"#,
-            )
-            .bind(server_id)
-            .bind(&session_id)
-            .fetch_optional(pool)
-            .await?
-        }
-    };
+    });
 
-    let Some((playback_opt, _user_id, previous, last_ping, media_duration, already_ended)) = row
+    let Some((playback_opt, previous, last_ping, media_duration, already_ended, watched)) = row
     else {
         return Ok((
             200,
@@ -103,6 +89,9 @@ pub(crate) async fn handle_playback_end(
         ));
     }
 
+    // A client that gives its position has said how far it got; the clock only stands in
+    // for one that does not, and never while it is paused.
+    let guess = position <= 0 && !is_paused(handler.db(), &playback_id).await?;
     if position <= 0
         && let Some(prev) = previous
     {
@@ -110,25 +99,7 @@ pub(crate) async fn handle_playback_end(
     }
 
     let now = Utc::now();
-    let old_duration: i64 = match handler.db() {
-        Database::Sqlite(pool) => {
-            sqlx::query_scalar(r#"SELECT "durationWatched" FROM "PlaybackHistory" WHERE "id"=?"#)
-                .bind(&playback_id)
-                .fetch_one(pool)
-                .await?
-        }
-        Database::Postgres(pool) => {
-            let val: i32 = sqlx::query_scalar(
-                r#"SELECT "durationWatched" FROM "PlaybackHistory" WHERE "id"=$1"#,
-            )
-            .bind(&playback_id)
-            .fetch_one(pool)
-            .await?;
-            i64::from(val)
-        }
-    };
-
-    let mut seconds = old_duration;
+    let mut seconds = watched.unwrap_or_default();
     if let Some(prev) = previous
         && position > prev
     {
@@ -137,11 +108,12 @@ pub(crate) async fn handle_playback_end(
             seconds += delta;
         }
     }
-    if let Some(ref ping_raw) = last_ping
+    if guess
+        && let Some(ref ping_raw) = last_ping
         && let Ok(last) = parse_time(ping_raw)
     {
         let wall = (now - last).num_seconds();
-        if (1..=60).contains(&wall) && position <= previous.unwrap_or(0) {
+        if (1..=60).contains(&wall) {
             seconds += wall;
         }
     }
@@ -167,75 +139,45 @@ pub(crate) async fn handle_playback_end(
         "deviceName": nullable_string(first_str(&session, &["deviceName", "DeviceName"])),
     }));
 
-    match handler.db() {
-        Database::Sqlite(pool) => {
-            let now_str = format_utc(now);
-            let mut tx = pool.begin().await?;
-            if was_open {
-                let res = sqlx::query(
-                    r#"UPDATE "PlaybackHistory" SET "endedAt"=?,"durationWatched"=? WHERE "id"=? AND "endedAt" IS NULL"#,
-                )
-                .bind(&now_str)
+    let position_ms = position / 10_000;
+    let close_sql = handler.db().bind(
+        r#"UPDATE "PlaybackHistory" SET "endedAt"=?,"durationWatched"=?,"maxPositionMs"=CASE WHEN ?>COALESCE("maxPositionMs",0) THEN ? ELSE "maxPositionMs" END WHERE "id"=? AND "endedAt" IS NULL"#,
+    );
+    let telemetry_sql = handler.db().bind(
+        r#"INSERT INTO "TelemetryEvent" ("id","serverId","playbackId","eventType","positionMs","metadata","createdAt") VALUES (?,?,?,?,?,?,?)"#,
+    );
+    let forget_sql = handler.db().bind(DELETE_ACTIVE_STREAM);
+    on_pool!(handler.db(), pool => {
+        let mut tx = pool.begin().await?;
+        if was_open {
+            let closed = sqlx::query(sqlx::AssertSqlSafe(&*close_sql))
+                .bind(Timestamp(now))
                 .bind(seconds)
+                .bind(position_ms)
+                .bind(position_ms)
                 .bind(&playback_id)
                 .execute(&mut *tx)
                 .await?;
-                if res.rows_affected() > 0 {
-                    sqlx::query(
-                        r#"INSERT INTO "TelemetryEvent" ("id","serverId","playbackId","eventType","positionMs","metadata","createdAt") VALUES (?,?,?,?,?,?,?)"#,
-                    )
+            if closed.rows_affected() > 0 {
+                sqlx::query(sqlx::AssertSqlSafe(&*telemetry_sql))
                     .bind(&telemetry_id)
                     .bind(server_id)
                     .bind(&playback_id)
                     .bind(event_type)
-                    .bind(position / 10_000)
+                    .bind(position_ms)
                     .bind(&metadata)
-                    .bind(&now_str)
+                    .bind(Timestamp(now))
                     .execute(&mut *tx)
                     .await?;
-                }
             }
-            sqlx::query(r#"DELETE FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#)
-                .bind(server_id)
-                .bind(&session_id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
         }
-        Database::Postgres(pool) => {
-            let mut tx = pool.begin().await?;
-            if was_open {
-                let res = sqlx::query(
-                    r#"UPDATE "PlaybackHistory" SET "endedAt"=$1,"durationWatched"=$2 WHERE "id"=$3 AND "endedAt" IS NULL"#,
-                )
-                .bind(now)
-                .bind(to_pg_i32(seconds))
-                .bind(&playback_id)
-                .execute(&mut *tx)
-                .await?;
-                if res.rows_affected() > 0 {
-                    sqlx::query(
-                        r#"INSERT INTO "TelemetryEvent" ("id","serverId","playbackId","eventType","positionMs","metadata","createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)"#,
-                    )
-                    .bind(&telemetry_id)
-                    .bind(server_id)
-                    .bind(&playback_id)
-                    .bind(event_type)
-                    .bind(position / 10_000)
-                    .bind(&metadata)
-                    .bind(now)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-            }
-            sqlx::query(r#"DELETE FROM "ActiveStream" WHERE "serverId"=$1 AND "sessionId"=$2"#)
-                .bind(server_id)
-                .bind(&session_id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-        }
-    }
+        sqlx::query(sqlx::AssertSqlSafe(&*forget_sql))
+            .bind(server_id)
+            .bind(&session_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    });
 
     Ok((
         200,

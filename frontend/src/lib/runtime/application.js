@@ -8,6 +8,9 @@ const components = import.meta.glob('../pages/*.svelte');
 // Settings pages mounted by view-renderers.ts, and former addresses of the first one.
 const SETTINGS_VIEWS = ['jellyfin', 'media', 'plugin/security', 'plugin', 'dataBackups'];
 const SETTINGS_ALIASES = ['overview', 'network', 'sso'];
+const SETTINGS_OPERATIONS = ['scheduler', 'scheduler/tasks', 'scheduler/schedules', 'notifications', 'wrapped'];
+// The other names are former addresses, which these pages redirect.
+const ADMIN_VIEWS = ['health', 'cleanup', 'plugin-diagnostics', 'server-compare', 'log-health', 'plugin-health', 'system-health'];
 
 /** Component of an address and its properties; nothing for the pages mounted by view-renderers.ts. */
 function pageFor(path) {
@@ -16,15 +19,19 @@ function pageFor(path) {
   if (path === '/logs') return ['History'];
   if (path.startsWith('/settings/')) {
     const page = path.slice('/settings/'.length);
-    return SETTINGS_VIEWS.includes(page) || SETTINGS_ALIASES.includes(page) ? [] : ['SettingsOperations', { page }];
+    if (SETTINGS_VIEWS.includes(page) || SETTINGS_ALIASES.includes(page)) return [];
+    return SETTINGS_OPERATIONS.includes(page) ? ['SettingsOperations', { page }] : ['NotFound'];
   }
   if (path === '/admin/maintenance') return ['Maintenance'];
-  if (path.startsWith('/admin/')) return ['Admin', { page: path.slice('/admin/'.length) }];
+  if (path.startsWith('/admin/')) {
+    const page = path.slice('/admin/'.length);
+    return ADMIN_VIEWS.includes(page) ? ['Admin', { page }] : ['NotFound'];
+  }
   if (path.startsWith('/users/')) return ['Profile', { userId: path.split('/')[2] }];
   if (path.startsWith('/wrapped/')) return ['Wrapped', { userId: path.split('/')[2] }];
   if (path === '/recent' || path === '/media' || path.startsWith('/media/')) return ['Media', { path }];
-  if (['/login', '/setup', '/accounts', '/users', '/about'].includes(path) || path.startsWith('/settings/')) return [];
-  return ['Dashboard'];
+  if (['/login', '/setup', '/accounts', '/users', '/about'].includes(path)) return [];
+  return path === '/' || path === '/dashboard' ? ['Dashboard'] : ['NotFound'];
 }
 
 const RELOADED = 'jt_reloaded';
@@ -190,6 +197,12 @@ export function startApplication() {
       }
       if (path === '/settings' || path === '/settings/go-overview' || path === '/settings/go-network') {
         this.navigate('/settings/jellyfin' + window.location.search, true);
+        return;
+      }
+      // Addresses people type from the names of the menu.
+      const typed = { '/history': '/logs', '/admin': '/admin/health' }[path];
+      if (typed) {
+        this.navigate(typed + window.location.search, true);
         return;
       }
       if (path === '/wrapped') {

@@ -25,7 +25,8 @@ pub use encryption::{
 };
 pub use error::{BackupError, BackupResult};
 pub use history_import::{
-    HistoryImportOptions, HistoryImportReport, HistorySource, import_history,
+    HistoryImportOptions, HistoryImportReport, HistorySource, count_imported_history,
+    import_history, undo_history_import,
 };
 pub use settings::export_global_settings;
 pub use snapshot::SNAPSHOT_TABLES;

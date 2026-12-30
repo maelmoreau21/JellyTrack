@@ -123,6 +123,8 @@ pub async fn backup_import(
         }
     };
 
+    // The dashboard must not go on showing the former figures.
+    state.dashboard_cache.clear();
     let details = json!({ "mode": mode.as_str() });
     record_audit(
         &state,
@@ -290,6 +292,8 @@ pub async fn backup_auto_restore(
         }
     };
 
+    // The dashboard must not go on showing the former figures.
+    state.dashboard_cache.clear();
     let details = json!({ "mode": mode.as_str() });
     record_audit(
         &state,

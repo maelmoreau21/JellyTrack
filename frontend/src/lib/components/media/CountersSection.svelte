@@ -1,5 +1,6 @@
 <script lang="ts">
   // Pauses, seeks and other counters, session after session.
+  import { series } from '../../runtime/palette';
   import Chart from '../Chart.svelte';
   import Section from './Section.svelte';
   import { createChart, type ChartHelper } from './charts';
@@ -7,8 +8,6 @@
   import type { MediaServices } from './services';
 
   let { s, rows, fields, music }: { s: MediaServices; rows: Record<string, unknown>[]; fields: TelemetryField[]; music: boolean } = $props();
-
-  const colors = ['#22d3ee', '#f59e0b', '#34d399', '#a78bfa', '#f472b6', '#fb923c'];
 
   function draw(charts: ChartHelper, id: string) {
     const used = fields.filter(({ field }) => rows.some(row => Number(row[field]) > 0));
@@ -19,7 +18,8 @@
         datasets: used.map(({ field, title }, index) => ({
           label: s.t(title),
           data: rows.map(row => Number(row[field] || 0)),
-          borderColor: colors[index],
+          borderColor: series(index),
+          pointBackgroundColor: series(index),
           tension: 0.15,
           pointRadius: 3,
         })),

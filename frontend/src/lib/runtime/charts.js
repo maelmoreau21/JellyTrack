@@ -1,3 +1,5 @@
+import { series, seriesColors, token } from './palette';
+
 // Chart.js instances and their shared styling.
 export function createChartHelper(I18n, Utils) {
   const ChartHelper = {
@@ -42,17 +44,15 @@ export function createChartHelper(I18n, Utils) {
     },
 
     getThemeColors() {
-      const isDark = document.documentElement.classList.contains('dark');
       return {
-        text: isDark ? '#94A3B8' : '#64748B',
-        grid: isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(15, 23, 42, 0.08)',
-        tooltipBg: isDark ? '#0F172A' : '#FFFFFF',
-        tooltipTitle: isDark ? '#F1F5F9' : '#0F172A',
-        tooltipText: isDark ? '#94A3B8' : '#64748B',
-        tooltipBorder: isDark ? 'rgba(34, 211, 238, 0.3)' : 'rgba(79, 70, 229, 0.25)',
-        primary: isDark ? '#22D3EE' : '#4F46E5',
-        primaryGlow: isDark ? 'rgba(34, 211, 238, 0.2)' : 'rgba(79, 70, 229, 0.15)',
-        secondary: isDark ? '#A855F7' : '#7C3AED',
+        text: token('muted-foreground'),
+        grid: token('border-subtle'),
+        surface: token('surface-card'),
+        tooltipBg: token('surface-raised'),
+        tooltipTitle: token('foreground'),
+        tooltipText: token('muted-foreground'),
+        tooltipBorder: token('border-strong'),
+        primary: series(0),
       };
     },
 
@@ -80,7 +80,7 @@ export function createChartHelper(I18n, Utils) {
         bodyColor: tc.tooltipText,
         borderColor: tc.tooltipBorder,
         borderWidth: 1,
-        cornerRadius: 8,
+        cornerRadius: 6,
         padding: 10,
         titleMarginBottom: 6,
         bodySpacing: 5,
@@ -108,12 +108,12 @@ export function createChartHelper(I18n, Utils) {
             label,
             data,
             borderColor: col,
-            backgroundColor: col + '22',
+            backgroundColor: col + '1f',
             fill: true,
-            tension: 0.35,
-            borderWidth: 2.5,
-            pointRadius: 3,
-            pointHoverRadius: 6,
+            cubicInterpolationMode: 'monotone',
+            borderWidth: 2,
+            pointRadius: 0,
+            pointHoverRadius: 4,
           }],
         },
         options: {
@@ -125,10 +125,12 @@ export function createChartHelper(I18n, Utils) {
           },
           scales: {
             x: {
-              grid: { color: tc.grid },
+              border: { display: false },
+              grid: { display: false },
               ticks: { color: tc.text, font: { size: 11 } },
             },
             y: {
+              border: { display: false },
               grid: { color: tc.grid },
               ticks: { color: tc.text, font: { size: 11 }, precision: 0 },
               beginAtZero: true,
@@ -148,12 +150,13 @@ export function createChartHelper(I18n, Utils) {
         label: d.label,
         data: d.data,
         borderColor: d.color,
-        backgroundColor: d.fill ? (d.color + '22') : 'transparent',
+        pointBackgroundColor: d.color,
+        backgroundColor: d.fill ? (d.color + '1f') : 'transparent',
         fill: !!d.fill,
-        tension: 0.35,
-        borderWidth: 2.2,
-        pointRadius: 2,
-        pointHoverRadius: 5,
+        cubicInterpolationMode: 'monotone',
+        borderWidth: 2,
+        pointRadius: 0,
+        pointHoverRadius: 4,
         yAxisID: d.yAxisID || 'y',
       }));
 
@@ -171,9 +174,9 @@ export function createChartHelper(I18n, Utils) {
               align: 'end',
               labels: {
                 color: tc.text,
-                font: { size: 11, weight: '500' },
-                boxWidth: 12,
-                boxHeight: 12,
+                font: { size: 12 },
+                boxWidth: 8,
+                boxHeight: 8,
                 usePointStyle: true,
               },
             },
@@ -183,14 +186,16 @@ export function createChartHelper(I18n, Utils) {
           },
           scales: {
             x: {
-              grid: { color: tc.grid },
-              ticks: { color: tc.text, font: { size: 10 }, maxRotation: 0, autoSkip: true },
+              border: { display: false },
+              grid: { display: false },
+              ticks: { color: tc.text, font: { size: 11 }, maxRotation: 0, autoSkip: true },
             },
             y: {
+              border: { display: false },
               grid: { color: tc.grid },
               ticks: {
                 color: tc.text,
-                font: { size: 10 },
+                font: { size: 11 },
                 callback: options.isHours ? (v) => Utils.formatHours(v) : (v) => v,
               },
               beginAtZero: true,
@@ -216,7 +221,8 @@ export function createChartHelper(I18n, Utils) {
             label: options.label || '',
             data,
             backgroundColor: bgColors,
-            borderRadius: 4,
+            borderRadius: 3,
+            maxBarThickness: 32,
           }],
         },
         options: {
@@ -236,14 +242,16 @@ export function createChartHelper(I18n, Utils) {
           },
           scales: {
             x: {
+              border: { display: false },
               grid: { display: false },
-              ticks: { color: tc.text, font: { size: 10 } },
+              ticks: { color: tc.text, font: { size: 11 } },
             },
             y: {
+              border: { display: false },
               grid: { color: tc.grid },
               ticks: {
                 color: tc.text,
-                font: { size: 10 },
+                font: { size: 11 },
                 precision: 0,
                 callback: options.isHours ? (v) => Utils.formatHours(v) : (v) => v,
               },
@@ -268,7 +276,8 @@ export function createChartHelper(I18n, Utils) {
             label: options.label || '',
             data,
             backgroundColor: options.backgroundColors || tc.primary,
-            borderRadius: 4,
+            borderRadius: 3,
+            maxBarThickness: 32,
           }],
         },
         options: {
@@ -285,13 +294,15 @@ export function createChartHelper(I18n, Utils) {
           },
           scales: {
             x: {
-              grid: { color: tc.grid },
-              ticks: { color: tc.text, font: { size: 10 }, precision: 0 },
+              border: { display: false },
+              grid: { display: false },
+              ticks: { color: tc.text, font: { size: 11 }, precision: 0 },
               beginAtZero: true,
             },
             y: {
+              border: { display: false },
               grid: { display: false },
-              ticks: { color: tc.text, font: { size: 11, weight: '600' } },
+              ticks: { color: tc.text, font: { size: 12 } },
             },
           },
         },
@@ -304,22 +315,21 @@ export function createChartHelper(I18n, Utils) {
       if (!ctx || !window.Chart) return;
       const tc = this.getThemeColors();
 
-      const defaultColors = ['#38BDF8', '#22C55E', '#F59E0B', '#A855F7', '#EC4899', '#6366F1'];
-
       this.instances[canvasId] = new Chart(ctx, {
         type: 'doughnut',
         data: {
           labels,
           datasets: [{
             data,
-            backgroundColor: options.colors || defaultColors,
-            borderWidth: 0,
+            backgroundColor: options.colors || seriesColors(),
+            borderColor: tc.surface,
+            borderWidth: 2,
           }],
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          cutout: options.cutout || '68%',
+          cutout: options.cutout || '72%',
           onClick: options.onClick ? (evt, elements) => {
             if (elements && elements.length > 0) {
               const idx = elements[0].index;
@@ -332,9 +342,9 @@ export function createChartHelper(I18n, Utils) {
               position: options.legendPosition || 'bottom',
               labels: {
                 color: tc.text,
-                font: { size: 11, weight: '500' },
-                boxWidth: 10,
-                boxHeight: 10,
+                font: { size: 12 },
+                boxWidth: 8,
+                boxHeight: 8,
                 usePointStyle: true,
               },
             },
@@ -365,9 +375,9 @@ export function createChartHelper(I18n, Utils) {
             label: d.label,
             data: d.data,
             borderColor: d.color,
-            backgroundColor: d.color + '44',
+            backgroundColor: d.color + '2e',
             fill: true,
-            tension: 0.3,
+            cubicInterpolationMode: 'monotone',
             borderWidth: 2,
             pointRadius: 0,
             pointHoverRadius: 4,
@@ -381,19 +391,21 @@ export function createChartHelper(I18n, Utils) {
             legend: {
               position: 'top',
               align: 'end',
-              labels: { color: tc.text, font: { size: 11 }, boxWidth: 10, usePointStyle: true },
+              labels: { color: tc.text, font: { size: 12 }, boxWidth: 8, boxHeight: 8, usePointStyle: true },
             },
             tooltip: this.buildTooltipOptions(tc, {}, { padding: 8 }),
           },
           scales: {
             x: {
-              grid: { color: tc.grid },
-              ticks: { color: tc.text, font: { size: 10 } },
+              border: { display: false },
+              grid: { display: false },
+              ticks: { color: tc.text, font: { size: 11 } },
             },
             y: {
               stacked: true,
+              border: { display: false },
               grid: { color: tc.grid },
-              ticks: { color: tc.text, font: { size: 10 }, precision: 0 },
+              ticks: { color: tc.text, font: { size: 11 }, precision: 0 },
               beginAtZero: true,
             },
           },
@@ -416,12 +428,12 @@ export function createChartHelper(I18n, Utils) {
             label: options.label || '',
             data,
             borderColor: col,
-            backgroundColor: col + '33',
+            backgroundColor: col + '1f',
             fill: true,
-            tension: 0.35,
+            cubicInterpolationMode: 'monotone',
             borderWidth: 2,
-            pointRadius: 2,
-            pointHoverRadius: 5,
+            pointRadius: 0,
+            pointHoverRadius: 4,
           }],
         },
         options: {
@@ -439,14 +451,16 @@ export function createChartHelper(I18n, Utils) {
           },
           scales: {
             x: {
-              grid: { color: tc.grid },
-              ticks: { color: tc.text, font: { size: 10 } },
+              border: { display: false },
+              grid: { display: false },
+              ticks: { color: tc.text, font: { size: 11 } },
             },
             y: {
+              border: { display: false },
               grid: { color: tc.grid },
               ticks: {
                 color: tc.text,
-                font: { size: 10 },
+                font: { size: 11 },
                 precision: 0,
                 callback: options.isHours ? (v) => Utils.formatHours(v) : (v) => v,
               },
@@ -488,7 +502,7 @@ export function createChartHelper(I18n, Utils) {
               display: options.showLegend !== false,
               position: 'top',
               align: 'end',
-              labels: { color: tc.text, font: { size: 11 }, boxWidth: 10, usePointStyle: true },
+              labels: { color: tc.text, font: { size: 12 }, boxWidth: 8, boxHeight: 8, usePointStyle: true },
             },
             tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || (options.isHours ? {
               label: (ctx) => `${ctx.dataset.label}: ${Utils.formatHours(ctx.parsed.y)}`
@@ -497,15 +511,17 @@ export function createChartHelper(I18n, Utils) {
           scales: {
             x: {
               stacked: true,
+              border: { display: false },
               grid: { display: false },
-              ticks: { color: tc.text, font: { size: 10 } },
+              ticks: { color: tc.text, font: { size: 11 } },
             },
             y: {
               stacked: true,
+              border: { display: false },
               grid: { color: tc.grid },
               ticks: {
                 color: tc.text,
-                font: { size: 10 },
+                font: { size: 11 },
                 precision: 0,
                 callback: options.isHours ? (v) => Utils.formatHours(v) : (v) => v,
               },

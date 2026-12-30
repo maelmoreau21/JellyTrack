@@ -206,10 +206,18 @@ impl BehaviorSignals {
         if label.is_empty() || end <= *start {
             return;
         }
-        let key = format!("{kind}:{label}:{start}:{end}");
-        let display = format!("{label} · {:.0}–{:.0} s", start / 1000.0, end / 1000.0);
+        // To the minute: viewers who stop seconds apart heard the same passage.
+        let display = format!("{label} · {}–{}", clock(*start), clock(end));
+        let key = format!("{kind}:{display}");
         add_signal(&mut self.segments, key, display, kind, sid);
     }
+}
+
+/// Position in a title, as hours and minutes.
+#[allow(clippy::cast_possible_truncation)]
+fn clock(position_ms: f64) -> String {
+    let minutes = (position_ms / 60_000.0).round() as i64;
+    format!("{}:{:02}", minutes / 60, minutes % 60)
 }
 
 fn format_lang_codec(lang: &str, codec: &str) -> String {
@@ -234,4 +242,15 @@ fn top_signals(signals: HashMap<String, BehaviorSignal>) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passages_are_timed_in_hours_and_minutes() {
+        assert_eq!(clock(0.0), "0:00");
+        assert_eq!(clock(9_032_000.0), "2:31");
+    }
 }

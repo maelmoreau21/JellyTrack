@@ -110,7 +110,7 @@
 </script>
 
 <section class="jt-settings settings-route-dataBackups">
-  <SettingsTabs path="/settings/dataBackups" {t} />
+  <SettingsTabs path="/settings/dataBackups" {t} heading />
   <div class="settings-body" aria-busy={loading || busy ? 'true' : undefined}>
     {#if loading}
       <div class="settings-loading" role="status">{t('common.loading')}</div>

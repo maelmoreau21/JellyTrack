@@ -95,7 +95,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/api/backup/import-history",
-            post(history_import::import).layer(DefaultBodyLimit::max(MAX_BACKUP_UPLOAD_BYTES)),
+            post(history_import::import)
+                .get(history_import::count)
+                .delete(history_import::undo)
+                .layer(DefaultBodyLimit::max(MAX_BACKUP_UPLOAD_BYTES)),
         )
         .route("/api/backup/auto", get(backups::backup_auto_list))
         .route(

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Scheduler and notification settings. Any other unknown address shows the tabs alone.
+  // Scheduler, notification and Wrapped settings.
   import { onMount, untrack } from 'svelte';
   import NotificationsForm from '../components/settings/NotificationsForm.svelte';
   import { accepted, contains, createTaskRunner, type Payload, type SettingsModel, type Translate } from '../components/settings/operations';
@@ -96,7 +96,7 @@
 </script>
 
 <section class="jt-settings settings-route-{page.replaceAll('/', '-')}">
-  <SettingsTabs path="/settings/{page}" {t} />
+  <SettingsTabs path="/settings/{page}" {t} heading />
   <div class="settings-body" aria-busy={busy || (!model && !failed) ? 'true' : undefined}>
     {#if !model && !failed}
       <div class="settings-loading" role="status">{t('common.loading')}</div>
@@ -120,7 +120,8 @@
           {:else if page.startsWith('scheduler')}
             {#if page !== 'scheduler/schedules'}<SchedulerTasks {model} {t} run={runTask} />{/if}
             {#if page !== 'scheduler/tasks'}<SchedulesForm {...formProps('schedules')} />{/if}
-            {#if page !== 'scheduler/tasks' && page !== 'scheduler/schedules'}<WrappedPeriodForm {...formProps('wrapped')} />{/if}
+          {:else}
+            <WrappedPeriodForm {...formProps('wrapped')} />
           {/if}
         {/if}
       {/key}

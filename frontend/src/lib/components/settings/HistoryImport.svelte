@@ -8,7 +8,8 @@
   let files = $state<FileList>();
   let keepMissing = $state(false);
   let report = $state<HistoryImportReport | null>(null);
-  let working = $state<'analyzing' | 'importing' | null>(null);
+  let imported = $state(0);
+  let working = $state<'analyzing' | 'importing' | 'undoing' | null>(null);
   let feedback = $state<{ text: string; error?: boolean } | null>(null);
   let disposed = false;
   const alive = () => !disposed && !context.signal?.aborted;
@@ -23,6 +24,32 @@
 
   // A count is only true for the choices it was made with.
   function changed() { report = null; feedback = null; }
+  function changedServer() { changed(); void countImported(); }
+
+  // The button to undo is optional: the import works without this count.
+  async function countImported() {
+    const server = serverId;
+    imported = 0;
+    const answer = await context.api.getJSON('/api/backup/import-history?serverId=' + encodeURIComponent(server)).catch(() => null);
+    if (alive() && server === serverId) imported = answer?.imported || 0;
+  }
+
+  async function undo() {
+    if (working || !window.confirm(t('undoConfirm', { count: number(imported) }))) return;
+    working = 'undoing';
+    feedback = null;
+    try {
+      const response = await context.api.request('/api/backup/import-history?serverId=' + encodeURIComponent(serverId), { method: 'DELETE' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || context.i18n.t('common.networkError'));
+      if (!alive()) return;
+      report = null;
+      feedback = { text: t('undone', { count: number(data.removed) }) };
+      await countImported();
+    } catch (error) {
+      if (alive()) feedback = { text: error instanceof Error ? error.message : context.i18n.t('common.networkError'), error: true };
+    } finally { if (alive()) working = null; }
+  }
 
   async function send(dryRun: boolean) {
     const file = files?.[0];
@@ -44,6 +71,7 @@
       } else {
         report = null;
         feedback = { text: t('done', { count: number(data.report.imported) }) };
+        await countImported();
       }
     } catch (error) {
       if (alive()) { report = null; feedback = { text: error instanceof Error ? error.message : context.i18n.t('common.networkError'), error: true }; }
@@ -55,6 +83,7 @@
       if (!alive()) return;
       servers = data.servers || [];
       serverId = servers[0]?.id || '';
+      void countImported();
     }).catch(error => { if (alive()) feedback = { text: error.message, error: true }; });
     return () => { disposed = true; };
   });
@@ -67,7 +96,7 @@
   <form data-form="import-history" onsubmit={event => { event.preventDefault(); void send(true); }}>
     {#if servers.length > 1}
       <label class="settings-field"><span>{t('server')}</span>
-        <select class="form-input" name="historyServer" disabled={!!working} bind:value={serverId} onchange={changed}>
+        <select class="form-input" name="historyServer" disabled={!!working} bind:value={serverId} onchange={changedServer}>
           {#each servers as server (server.id)}<option value={server.id}>{server.name}</option>{/each}
         </select>
       </label>
@@ -93,5 +122,10 @@
     {#if report.imported}
       <div class="settings-footer"><button type="button" class="btn btn-primary" data-action="import-history" disabled={locked || !!working} onclick={() => send(false)}>{t(working === 'importing' ? 'importing' : 'confirm')}</button></div>
     {/if}
+  {/if}
+  {#if imported}
+    <div class="settings-switch-row settings-import-undo"><span>{t('imported', { count: number(imported) })}</span>
+      <button type="button" class="btn btn-danger" data-action="undo-import" disabled={locked || !!working} onclick={undo}>{t('undo')}</button>
+    </div>
   {/if}
 </section>

@@ -68,7 +68,7 @@ async fn assert_upgraded(db: &Database) {
     for (sql, expected) in [
         (
             r#"SELECT CAST(MAX("version") AS TEXT) FROM "schema_migrations""#,
-            "13",
+            "14",
         ),
         (r#"SELECT "provider" FROM "Server""#, "jellyfin"),
         (r#"SELECT "defaultLocale" FROM "GlobalSettings""#, "fr"),

@@ -23,8 +23,8 @@ export const NEARBY_MS = 1500;
 /** The first type present represents a group of events. */
 const PRIORITY = ['pause', 'audio_change', 'subtitle_change', 'seek', 'replay', 'speed_change', 'stop'];
 const COLORS: Record<string, string> = {
-  pause: '#f59e0b', audio_change: '#0ea5e9', subtitle_change: '#10b981', seek: '#f97316',
-  replay: '#22c55e', speed_change: '#3b82f6', download: '#8b5cf6', stop: '#f43f5e',
+  pause: 'var(--series-4)', audio_change: 'var(--series-5)', subtitle_change: 'var(--series-3)', seek: 'var(--series-2)',
+  replay: 'var(--series-6)', speed_change: 'var(--series-1)', download: 'var(--series-7)', stop: 'var(--series-8)',
 };
 
 export const positive = (value: unknown): number => Math.max(0, Number(value) || 0);
@@ -64,7 +64,7 @@ export function buildTimeline(item: PlaybackItem, groupMs = 0): Timeline {
       positionMs,
       entries,
       count: entries.length,
-      color: COLORS[representative.eventType] || '#71717a',
+      color: COLORS[representative.eventType] || 'var(--muted-foreground)',
       left: Math.max(1, Math.min(99, percent)),
       percent: Math.round(percent),
     };

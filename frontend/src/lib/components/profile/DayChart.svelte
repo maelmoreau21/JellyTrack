@@ -1,6 +1,7 @@
 <script lang="ts">
   // Playbacks by day of the week, the busiest one highlighted.
   import type { App } from '../../runtime/app';
+  import { highlightPeak } from '../../runtime/palette';
   import Chart from '../Chart.svelte';
   import { barConfig, baseOptions, describeChart, drawChart, highest } from './profile-charts';
   import type { DayCount } from './types';
@@ -16,7 +17,7 @@
   function draw(charts: App['ChartHelper'], id: string) {
     const options = baseOptions();
     options.scales.y.ticks.maxTicksLimit = 6;
-    drawChart(charts, id, barConfig(t('playback.plays'), labels, values, values.map(value => value === maximum ? '#ea580c' : '#059669'), options));
+    drawChart(charts, id, barConfig(t('playback.plays'), labels, values, highlightPeak(values), options));
   }
 </script>
 

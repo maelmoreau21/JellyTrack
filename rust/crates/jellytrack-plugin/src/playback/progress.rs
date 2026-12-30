@@ -1,13 +1,13 @@
 //! `PlaybackProgress` event handler.
 
 use chrono::Utc;
-use jellytrack_db::{Database, parse_time};
+use jellytrack_db::{on_pool, parse_time};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::active_stream::{ActiveStreamUpsert, leave_tracked_session, upsert_active_stream};
 use super::resume::{PlaybackTarget, open_session_playback};
-use super::{resolve_geo, to_pg_i32};
+use super::{clamp_i32, is_paused, resolve_geo};
 use crate::catalogue::{infer_library, is_library_excluded, upsert_media, upsert_user};
 use crate::error::PluginResult;
 use crate::events::PluginHandler;
@@ -115,26 +115,16 @@ pub(crate) async fn handle_playback_progress(
         position = integer_value(&session, &["positionTicks", "PositionTicks"]);
     }
 
-    let prior: Option<(Option<i64>, Option<String>, Option<String>)> = match handler.db() {
-        Database::Sqlite(pool) => {
-            sqlx::query_as(
-                r#"SELECT "positionTicks","lastPingAt","playbackId" FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#,
-            )
+    let prior_sql = handler.db().bind(
+        r#"SELECT "positionTicks",CAST("lastPingAt" AS TEXT),"playbackId" FROM "ActiveStream" WHERE "serverId"=? AND "sessionId"=?"#,
+    );
+    let prior: Option<(Option<i64>, Option<String>, Option<String>)> = on_pool!(handler.db(), pool => {
+        sqlx::query_as(sqlx::AssertSqlSafe(&*prior_sql))
             .bind(server_id)
             .bind(&session_id)
             .fetch_optional(pool)
             .await?
-        }
-        Database::Postgres(pool) => {
-            sqlx::query_as(
-                r#"SELECT "positionTicks","lastPingAt"::text,"playbackId" FROM "ActiveStream" WHERE "serverId"=$1 AND "sessionId"=$2"#,
-            )
-            .bind(server_id)
-            .bind(&session_id)
-            .fetch_optional(pool)
-            .await?
-        }
-    };
+    });
 
     let (mut prior_ticks, mut prior_ping, prior_playback) = prior.unwrap_or((None, None, None));
     if prior_playback
@@ -224,25 +214,7 @@ pub(crate) async fn handle_playback_progress(
         }
     }
 
-    let last_state: Option<String> = match handler.db() {
-        Database::Sqlite(pool) => sqlx::query_scalar(
-            r#"SELECT "eventType" FROM "TelemetryEvent" WHERE "playbackId"=? AND "eventType" IN ('pause','resume') ORDER BY "createdAt" DESC LIMIT 1"#,
-        )
-        .bind(&playback_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten(),
-        Database::Postgres(pool) => sqlx::query_scalar(
-            r#"SELECT "eventType" FROM "TelemetryEvent" WHERE "playbackId"=$1 AND "eventType" IN ('pause','resume') ORDER BY "createdAt" DESC LIMIT 1"#,
-        )
-        .bind(&playback_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten(),
-    };
-    if last_state.as_deref() == Some("pause") {
+    if is_paused(handler.db(), &playback_id).await? {
         seconds = 0;
     }
 
@@ -252,29 +224,33 @@ pub(crate) async fn handle_playback_progress(
         86_400
     };
 
-    match handler.db() {
-        Database::Sqlite(pool) => {
-            sqlx::query(
-                r#"UPDATE "PlaybackHistory"
-                   SET "durationWatched"=CASE WHEN "durationWatched"+?>? THEN ? ELSE "durationWatched"+? END,
-                       "playMethod"=?,
-                       "clientName"=COALESCE(?,"clientName"),
-                       "deviceName"=COALESCE(?,"deviceName"),
-                       "ipAddress"=COALESCE(?,"ipAddress"),
-                       "country"=COALESCE(?,"country"),
-                       "city"=COALESCE(?,"city"),
-                       "audioLanguage"=COALESCE(?,"audioLanguage"),
-                       "audioCodec"=COALESCE(?,"audioCodec"),
-                       "subtitleLanguage"=COALESCE(?,"subtitleLanguage"),
-                       "subtitleCodec"=COALESCE(?,"subtitleCodec"),
-                       "endedAt"=NULL,
-                       "bitrate"=COALESCE(?,"bitrate")
-                   WHERE "id"=?"#,
-            )
+    let position_ms = nullable_int(position / 10_000);
+    let sql = handler.db().bind(
+        r#"UPDATE "PlaybackHistory"
+           SET "durationWatched"=CASE WHEN "durationWatched"+?>? THEN ? ELSE "durationWatched"+? END,
+               "maxPositionMs"=CASE WHEN ?>COALESCE("maxPositionMs",0) THEN ? ELSE "maxPositionMs" END,
+               "playMethod"=?,
+               "clientName"=COALESCE(?,"clientName"),
+               "deviceName"=COALESCE(?,"deviceName"),
+               "ipAddress"=COALESCE(?,"ipAddress"),
+               "country"=COALESCE(?,"country"),
+               "city"=COALESCE(?,"city"),
+               "audioLanguage"=COALESCE(?,"audioLanguage"),
+               "audioCodec"=COALESCE(?,"audioCodec"),
+               "subtitleLanguage"=COALESCE(?,"subtitleLanguage"),
+               "subtitleCodec"=COALESCE(?,"subtitleCodec"),
+               "endedAt"=NULL,
+               "bitrate"=COALESCE(?,"bitrate")
+           WHERE "id"=?"#,
+    );
+    on_pool!(handler.db(), pool => {
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(seconds)
             .bind(limit_seconds)
             .bind(limit_seconds)
             .bind(seconds)
+            .bind(position_ms)
+            .bind(position_ms)
             .bind(&method)
             .bind(client_opt.as_deref())
             .bind(device_opt.as_deref())
@@ -285,51 +261,11 @@ pub(crate) async fn handle_playback_progress(
             .bind(audio_codec.as_deref())
             .bind(sub_lang.as_deref())
             .bind(sub_codec.as_deref())
-            .bind(nullable_int(bitrate))
+            .bind(nullable_int(bitrate).map(clamp_i32))
             .bind(&playback_id)
             .execute(pool)
             .await?;
-        }
-        Database::Postgres(pool) => {
-            let secs_i32 = to_pg_i32(seconds);
-            let limit_i32 = to_pg_i32(limit_seconds);
-            sqlx::query(
-                r#"UPDATE "PlaybackHistory"
-                   SET "durationWatched"=CASE WHEN "durationWatched"+$1>$2 THEN $3 ELSE "durationWatched"+$4 END,
-                       "playMethod"=$5,
-                       "clientName"=COALESCE($6,"clientName"),
-                       "deviceName"=COALESCE($7,"deviceName"),
-                       "ipAddress"=COALESCE($8,"ipAddress"),
-                       "country"=COALESCE($9,"country"),
-                       "city"=COALESCE($10,"city"),
-                       "audioLanguage"=COALESCE($11,"audioLanguage"),
-                       "audioCodec"=COALESCE($12,"audioCodec"),
-                       "subtitleLanguage"=COALESCE($13,"subtitleLanguage"),
-                       "subtitleCodec"=COALESCE($14,"subtitleCodec"),
-                       "endedAt"=NULL,
-                       "bitrate"=COALESCE($15,"bitrate")
-                   WHERE "id"=$16"#,
-            )
-            .bind(secs_i32)
-            .bind(limit_i32)
-            .bind(limit_i32)
-            .bind(secs_i32)
-            .bind(&method)
-            .bind(client_opt.as_deref())
-            .bind(device_opt.as_deref())
-            .bind(ip.as_deref())
-            .bind(country.as_deref())
-            .bind(city.as_deref())
-            .bind(audio_lang.as_deref())
-            .bind(audio_codec.as_deref())
-            .bind(sub_lang.as_deref())
-            .bind(sub_codec.as_deref())
-            .bind(nullable_int(bitrate).map(to_pg_i32))
-            .bind(&playback_id)
-            .execute(pool)
-            .await?;
-        }
-    }
+    });
 
     Ok((
         200,

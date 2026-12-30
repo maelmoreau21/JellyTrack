@@ -33,7 +33,7 @@
   }
 
   const themeObserver = new MutationObserver(() => {
-    if (chart) recolorGenreChart(s.app.ChartHelper, chart, rows.length);
+    if (chart) recolorGenreChart(s.app.ChartHelper, chart);
   });
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   onDestroy(() => {

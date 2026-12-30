@@ -30,13 +30,10 @@
   <ChartCard id="chart-duration-by-lib" title={t('granular.durationByLibTitle')} subtitle={t('granular.durationByLibDesc')} height={280} draw={charts.durationByLibrary} />
 </div>
 <div class="dash-grid-2">
-  <ChartCard id="chart-plays-hourly-avg" title={t('granular.playsHourlyAvg')} subtitle={t('granular.playsHourlyAvgDesc')} height={280} draw={charts.playsByHour} />
   <ChartCard id="chart-duration-hourly-avg" title={t('granular.durationHourlyAvg')} subtitle={t('granular.durationHourlyAvgDesc')} height={280} draw={charts.durationByHour} />
-</div>
-<div class="dash-grid-2">
-  <AttendanceCard cells={data.heatmapData || []} />
   <ChartCard id="chart-avg-completion-lib" title={t('granular.avgCompletionByLib')} subtitle={t('granular.avgCompletionByLibDesc')} height={260} draw={charts.completionByLibrary} />
 </div>
+<AttendanceCard cells={data.heatmapData || []} />
 <div class="dash-grid-2">
   <div class="card">
     <CardHeader title={t('granular.abandonSegments')} subtitle={t('granular.abandonSegmentsDesc')} />
@@ -62,8 +59,4 @@
       {/each}
     </div>
   </div>
-</div>
-<div class="dash-grid-2">
-  <ChartCard id="chart-audio-breakdown" title={t('granular.audioBreakdown')} subtitle={t('granular.audioBreakdownDesc')} height={260} draw={charts.audio} />
-  <ChartCard id="chart-subtitles-breakdown" title={t('granular.subtitles')} subtitle={t('granular.subtitlesDesc')} height={260} draw={charts.subtitles} />
 </div>

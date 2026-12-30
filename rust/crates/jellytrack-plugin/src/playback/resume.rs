@@ -1,7 +1,7 @@
 //! Session playback creation and merge-window reopening.
 
 use chrono::Utc;
-use jellytrack_db::{Database, format_utc, parse_time};
+use jellytrack_db::{Database, Timestamp, on_pool, parse_time};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -35,26 +35,16 @@ pub(crate) async fn open_session_playback(
         user: user_id,
         media: media_id,
     } = target;
-    let active: Option<(String, String, String)> = match db {
-        Database::Sqlite(pool) => {
-            sqlx::query_as(
-                r#"SELECT COALESCE(a."playbackId",''),a."userId",a."mediaId" FROM "ActiveStream" a WHERE a."serverId"=? AND a."sessionId"=?"#,
-            )
+    let active_sql = db.bind(
+        r#"SELECT COALESCE(a."playbackId",''),a."userId",a."mediaId" FROM "ActiveStream" a WHERE a."serverId"=? AND a."sessionId"=?"#,
+    );
+    let active: Option<(String, String, String)> = on_pool!(db, pool => {
+        sqlx::query_as(sqlx::AssertSqlSafe(&*active_sql))
             .bind(server_id)
             .bind(session_id)
             .fetch_optional(pool)
             .await?
-        }
-        Database::Postgres(pool) => {
-            sqlx::query_as(
-                r#"SELECT COALESCE(a."playbackId",''),a."userId",a."mediaId" FROM "ActiveStream" a WHERE a."serverId"=$1 AND a."sessionId"=$2"#,
-            )
-            .bind(server_id)
-            .bind(session_id)
-            .fetch_optional(pool)
-            .await?
-        }
-    };
+    });
 
     if let Some((current, current_user, current_media)) = active
         && !current.is_empty()
@@ -62,33 +52,19 @@ pub(crate) async fn open_session_playback(
         if current_user == user_id && current_media == media_id {
             return Ok(current);
         }
-        let now = Utc::now();
-        match db {
-            Database::Sqlite(pool) => {
-                sqlx::query(
-                    r#"UPDATE "PlaybackHistory" SET "endedAt"=? WHERE "id"=? AND "serverId"=? AND "endedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "ActiveStream" other WHERE other."playbackId"="PlaybackHistory"."id" AND other."serverId"=? AND other."sessionId"<>?)"#,
-                )
-                .bind(format_utc(now))
+        let close_sql = db.bind(
+            r#"UPDATE "PlaybackHistory" SET "endedAt"=? WHERE "id"=? AND "serverId"=? AND "endedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "ActiveStream" other WHERE other."playbackId"="PlaybackHistory"."id" AND other."serverId"=? AND other."sessionId"<>?)"#,
+        );
+        on_pool!(db, pool => {
+            sqlx::query(sqlx::AssertSqlSafe(&*close_sql))
+                .bind(Timestamp(Utc::now()))
                 .bind(&current)
                 .bind(server_id)
                 .bind(server_id)
                 .bind(session_id)
                 .execute(pool)
                 .await?;
-            }
-            Database::Postgres(pool) => {
-                sqlx::query(
-                    r#"UPDATE "PlaybackHistory" SET "endedAt"=$1 WHERE "id"=$2 AND "serverId"=$3 AND "endedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "ActiveStream" other WHERE other."playbackId"="PlaybackHistory"."id" AND other."serverId"=$4 AND other."sessionId"<>$5)"#,
-                )
-                .bind(now)
-                .bind(&current)
-                .bind(server_id)
-                .bind(server_id)
-                .bind(session_id)
-                .execute(pool)
-                .await?;
-            }
-        }
+        });
     }
 
     let client = first_str(session, &["clientName", "ClientName"]);
@@ -101,17 +77,17 @@ pub(crate) async fn open_session_playback(
 
     let window = settings.merge_window_seconds;
     if window > 0 && position > 0 && !client.is_empty() && !device.is_empty() {
-        let candidate_row: Option<(String, Option<String>, String)> = match db {
-            Database::Sqlite(pool) => {
-                sqlx::query_as(
-                    r#"SELECT p."id",p."endedAt",p."startedAt"
-                       FROM "PlaybackHistory" p
-                       WHERE p."serverId"=? AND p."userId"=? AND p."mediaId"=?
-                         AND COALESCE(p."clientName",'')=? AND COALESCE(p."deviceName",'')=?
-                         AND COALESCE(p."ipAddress",'')=COALESCE(?,'')
-                         AND NOT EXISTS(SELECT 1 FROM "ActiveStream" a WHERE a."playbackId"=p."id")
-                       ORDER BY p."startedAt" DESC LIMIT 1"#,
-                )
+        let candidate_sql = db.bind(
+            r#"SELECT p."id",CAST(p."endedAt" AS TEXT),CAST(p."startedAt" AS TEXT)
+               FROM "PlaybackHistory" p
+               WHERE p."serverId"=? AND p."userId"=? AND p."mediaId"=?
+                 AND COALESCE(p."clientName",'')=? AND COALESCE(p."deviceName",'')=?
+                 AND COALESCE(p."ipAddress",'')=COALESCE(?,'')
+                 AND NOT EXISTS(SELECT 1 FROM "ActiveStream" a WHERE a."playbackId"=p."id")
+               ORDER BY p."startedAt" DESC LIMIT 1"#,
+        );
+        let candidate_row: Option<(String, Option<String>, String)> = on_pool!(db, pool => {
+            sqlx::query_as(sqlx::AssertSqlSafe(&*candidate_sql))
                 .bind(server_id)
                 .bind(user_id)
                 .bind(media_id)
@@ -120,27 +96,7 @@ pub(crate) async fn open_session_playback(
                 .bind(ip.as_deref())
                 .fetch_optional(pool)
                 .await?
-            }
-            Database::Postgres(pool) => {
-                sqlx::query_as(
-                    r#"SELECT p."id",p."endedAt"::text,p."startedAt"::text
-                       FROM "PlaybackHistory" p
-                       WHERE p."serverId"=$1 AND p."userId"=$2 AND p."mediaId"=$3
-                         AND COALESCE(p."clientName",'')=$4 AND COALESCE(p."deviceName",'')=$5
-                         AND COALESCE(p."ipAddress",'')=COALESCE($6,'')
-                         AND NOT EXISTS(SELECT 1 FROM "ActiveStream" a WHERE a."playbackId"=p."id")
-                       ORDER BY p."startedAt" DESC LIMIT 1"#,
-                )
-                .bind(server_id)
-                .bind(user_id)
-                .bind(media_id)
-                .bind(client)
-                .bind(device)
-                .bind(ip.as_deref())
-                .fetch_optional(pool)
-                .await?
-            }
-        };
+        });
 
         if let Some((candidate, ended, started)) = candidate_row {
             let last_ref = ended
@@ -150,24 +106,14 @@ pub(crate) async fn open_session_playback(
             if let Ok(at) = parse_time(last_ref) {
                 let age_secs = (Utc::now() - at).num_seconds();
                 if age_secs >= 0 && age_secs <= window {
-                    match db {
-                        Database::Sqlite(pool) => {
-                            sqlx::query(
-                                r#"UPDATE "PlaybackHistory" SET "endedAt"=NULL WHERE "id"=?"#,
-                            )
+                    let reopen_sql =
+                        db.bind(r#"UPDATE "PlaybackHistory" SET "endedAt"=NULL WHERE "id"=?"#);
+                    on_pool!(db, pool => {
+                        sqlx::query(sqlx::AssertSqlSafe(&*reopen_sql))
                             .bind(&candidate)
                             .execute(pool)
                             .await?;
-                        }
-                        Database::Postgres(pool) => {
-                            sqlx::query(
-                                r#"UPDATE "PlaybackHistory" SET "endedAt"=NULL WHERE "id"=$1"#,
-                            )
-                            .bind(&candidate)
-                            .execute(pool)
-                            .await?;
-                        }
-                    }
+                    });
                     return Ok(candidate);
                 }
             }
@@ -179,36 +125,20 @@ pub(crate) async fn open_session_playback(
 
 async fn create_playback(db: &Database, target: PlaybackTarget<'_>) -> PluginResult<String> {
     let created = Uuid::new_v4().to_string();
-    let now = Utc::now();
-    // Date filters compare the SQLite column as text: the default, CURRENT_TIMESTAMP,
-    // uses a format that sorts differently from their RFC 3339 bounds.
-    match db {
-        Database::Sqlite(pool) => {
-            sqlx::query(
-                r#"INSERT INTO "PlaybackHistory" ("id","serverId","userId","mediaId","playMethod","startedAt") VALUES (?,?,?,?,?,?)"#,
-            )
+    // The date is always given: the default of the SQLite column, CURRENT_TIMESTAMP, uses a
+    // format that sorts differently from the bounds of the date filters.
+    let sql = db.bind(
+        r#"INSERT INTO "PlaybackHistory" ("id","serverId","userId","mediaId","playMethod","startedAt") VALUES (?,?,?,?,'Unknown',?)"#,
+    );
+    on_pool!(db, pool => {
+        sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(&created)
             .bind(target.server)
             .bind(target.user)
             .bind(target.media)
-            .bind("Unknown")
-            .bind(format_utc(now))
+            .bind(Timestamp(Utc::now()))
             .execute(pool)
             .await?;
-        }
-        Database::Postgres(pool) => {
-            sqlx::query(
-                r#"INSERT INTO "PlaybackHistory" ("id","serverId","userId","mediaId","playMethod","startedAt") VALUES ($1,$2,$3,$4,$5,$6)"#,
-            )
-            .bind(&created)
-            .bind(target.server)
-            .bind(target.user)
-            .bind(target.media)
-            .bind("Unknown")
-            .bind(now)
-            .execute(pool)
-            .await?;
-        }
-    }
+    });
     Ok(created)
 }

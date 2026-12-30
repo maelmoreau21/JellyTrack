@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Icon from './Icon.svelte';
   import { useDashboard } from './context';
   import type { HealthData } from './types';
 
@@ -25,19 +24,15 @@
 
 <div class="system-health-bar">
   <div class="app-chip {tracking.tone}">
-    <Icon name="pulse" />
     <span>{tracking.text}</span>
   </div>
   <div class="app-chip" title={exact(monitor?.lastPollAt)}>
-    <Icon name="clock" tone="text-blue" />
     <span>{t('dashboard.lastCheckWhen', { when: ago(monitor, monitor?.lastPollAt) })}</span>
   </div>
   <div class="app-chip" title={exact(sync?.lastSuccessAt)}>
-    <Icon name="refresh" tone="text-amber" />
     <span>{t('dashboard.lastSyncWhen', { when: ago(sync, sync?.lastSuccessAt) })}</span>
   </div>
   <a class="app-chip" href="/settings/dataBackups" data-link title={exact(backup?.lastSuccessAt)}>
-    <Icon name="server" tone="text-emerald" />
     <span>{t('dashboard.lastBackupWhen', { when: ago(backup, backup?.lastSuccessAt) })}</span>
   </a>
   {#if orphans > 0}<a class="app-chip app-chip-warning" href="/admin/health" data-link>{app.I18n.tn('count.unclosedPlays', orphans)}</a>{/if}

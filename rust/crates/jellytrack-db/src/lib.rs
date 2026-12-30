@@ -26,4 +26,4 @@ pub use migrations::{embedded_migration_versions, migrate, split_sql_statements}
 pub use pool::Database;
 pub use server_connection::record_server_connection;
 pub use testdb::TestDatabase;
-pub use time::{api_time, format_utc, parse_time};
+pub use time::{Timestamp, api_time, format_utc, parse_time};

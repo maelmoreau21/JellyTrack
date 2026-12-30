@@ -14,6 +14,7 @@ pub(crate) mod stop;
 use std::sync::Arc;
 
 use jellytrack_core::geoip::{GeoLocationKind, Resolver as GeoIpResolver};
+use jellytrack_db::{Database, on_pool};
 
 pub(crate) use download::handle_media_downloaded;
 pub(crate) use progress::handle_playback_progress;
@@ -44,6 +45,25 @@ pub(crate) fn resolve_geo(
 /// Converts an `i64` into an `i32` saturating safely for PostgreSQL `INTEGER` columns.
 pub(crate) fn to_pg_i32(value: i64) -> i32 {
     i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
+}
+
+/// Clamps a number bound as `BIGINT` to what an `INTEGER` column of PostgreSQL can hold.
+pub(crate) fn clamp_i32(value: i64) -> i64 {
+    i64::from(to_pg_i32(value))
+}
+
+/// Reports whether the last pause or resume of a playback left it paused.
+pub(crate) async fn is_paused(db: &Database, playback_id: &str) -> Result<bool, sqlx::Error> {
+    let sql = db.bind(
+        r#"SELECT "eventType" FROM "TelemetryEvent" WHERE "playbackId"=? AND "eventType" IN ('pause','resume') ORDER BY "createdAt" DESC LIMIT 1"#,
+    );
+    let last: Option<String> = on_pool!(db, pool => {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(&*sql))
+            .bind(playback_id)
+            .fetch_optional(pool)
+            .await?
+    });
+    Ok(last.as_deref() == Some("pause"))
 }
 
 /// Helper for callers wanting a shared default GeoIP resolver.

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Playbacks by hour. A bar opens its details, compared with the average hour.
   import type { App } from '../../runtime/app';
+  import { highlightPeak } from '../../runtime/palette';
   import Chart from '../Chart.svelte';
   import { axisColor, barConfig, baseOptions, describeChart, drawChart, highest, type ChartAxis, type ChartHit } from './profile-charts';
   import type { HourCount } from './types';
@@ -36,7 +37,7 @@
     x.ticks.callback = function (this: ChartAxis, value: number, index: number) { return index % 4 === 0 || index === hours.length - 1 ? this.getLabelForValue(value) : ''; };
     options.plugins.tooltip.filter = (context: { datasetIndex: number }) => context.datasetIndex === 0;
     options.onClick = (_event: unknown, hits: ChartHit[]) => choose(hits);
-    const config = barConfig(t('playback.plays'), labels, values, values.map(value => value === maximum && maximum > 0 ? '#f97316' : '#38bdf8'), options);
+    const config = barConfig(t('playback.plays'), labels, values, highlightPeak(values), options);
     const averageLine = { type: 'line', label: t('charts.average'), data: hours.map(() => average), borderColor: axisColor(), borderWidth: 1, borderDash: [3, 4], pointRadius: 0, order: -1 };
     drawChart(charts, id, average > 0 ? { ...config, data: { labels, datasets: [...config.data.datasets, averageLine] } } : config);
   }

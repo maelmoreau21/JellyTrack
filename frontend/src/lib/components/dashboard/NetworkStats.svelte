@@ -1,9 +1,9 @@
 <script lang="ts">
   // Transcoding, most transcoded titles and places of connection.
+  import { token } from '../../runtime/palette';
   import { playMethod } from '../playback/method';
   import CardHeader from './CardHeader.svelte';
   import ChartCard from './ChartCard.svelte';
-  import Icon from './Icon.svelte';
   import { useDashboard } from './context';
   import type { Draw } from './overview-charts';
   import type { GeoData, NetworkData } from './types';
@@ -35,9 +35,9 @@
     const rows = data.hourlyData || [];
     if (!rows.length) return charts.showEmpty(id, t('ui.noHourlyNetworkData'));
     charts.renderStackedArea(id, rows.map(row => row.hour || row.time || row.Hour || row.Time), [
-      { label: direct.label, data: rows.map(row => row.DirectPlay ?? (row.directPlay || 0)), color: direct.color },
-      { label: conversion.label, data: rows.map(row => row.Transcode ?? (row.transcode || 0)), color: conversion.color },
-      { label: stream.label, data: rows.map(row => row.DirectStream ?? (row.directStream || 0)), color: stream.color },
+      { label: direct.label, data: rows.map(row => row.DirectPlay ?? (row.directPlay || 0)), color: token(direct.color) },
+      { label: conversion.label, data: rows.map(row => row.Transcode ?? (row.transcode || 0)), color: token(conversion.color) },
+      { label: stream.label, data: rows.map(row => row.DirectStream ?? (row.directStream || 0)), color: token(stream.color) },
     ]);
   };
 
@@ -45,47 +45,34 @@
     const rows = data.clientTranscodeData || [];
     if (!rows.length) return charts.showEmpty(id, t('ui.noClientTranscoding'));
     charts.renderHorizontalBar(id, rows.map(row => application(row.name)), rows.map(row => row.transcodePercent || 0), {
-      backgroundColors: conversion.color,
+      backgroundColors: token(conversion.color),
       label: t('ui.transcoded'),
     });
   };
 </script>
 
-<div class="stat-grid-4">
-  <div class="stat-card-modern">
-    <div class="stat-header">
-      <span class="stat-title">{t('network.totalSessions')}</span>
-      <Icon name="play" tone="text-blue" />
-    </div>
-    <div class="stat-num metric-glow-cyan">{stats.totalSessions}</div>
-    <div class="stat-desc text-emerald u-fw-600" title={direct.hint}>{direct.label} · {Utils.formatNumber(stats.directPlaySessions)}</div>
+<div class="kpi-strip">
+  <div class="kpi" title={direct.hint}>
+    <span class="kpi-label">{t('network.totalSessions')}</span>
+    <span class="kpi-value">{stats.totalSessions}</span>
+    <span class="kpi-note">{direct.label} · {Utils.formatNumber(stats.directPlaySessions)}</span>
   </div>
-  <div class="stat-card-modern">
-    <div class="stat-header">
-      <span class="stat-title">{t('network.transcodeRate')}</span>
-      <Icon name="refresh" tone="text-amber" />
-    </div>
-    <div class="stat-num metric-glow-amber">{stats.transcodePercent}%</div>
-    <div class="stat-desc">{I18n.tn('count.convertedPlays', stats.transcodeSessions)}</div>
+  <div class="kpi">
+    <span class="kpi-label">{t('network.transcodeRate')}</span>
+    <span class="kpi-value">{stats.transcodePercent} %</span>
+    <span class="kpi-note">{I18n.tn('count.convertedPlays', stats.transcodeSessions)}</span>
   </div>
-  <div class="stat-card-modern" title={stream.hint}>
-    <div class="stat-header">
-      <span class="stat-title">{stream.label}</span>
-      <Icon name="screen" tone="text-blue" />
-    </div>
-    <div class="stat-num metric-glow-blue">{stats.directStreamSessions}</div>
-    <div class="stat-desc">{t('network.remuxed')}</div>
+  <div class="kpi" title={stream.hint}>
+    <span class="kpi-label">{stream.label}</span>
+    <span class="kpi-value">{stats.directStreamSessions}</span>
+    <span class="kpi-note">{t('network.remuxed')}</span>
   </div>
-  <div class="stat-card-modern">
-    <div class="stat-header">
-      <span class="stat-title">{t('network.transcodeDuration')}</span>
-      <Icon name="clock" tone="text-rose" />
-    </div>
-    <div class="stat-num metric-glow-rose">{Utils.formatHours((stats.totalTranscodeDuration || 0) / 3600)}</div>
-    <div class="stat-desc">{t('network.transcodeDurationDesc')}</div>
+  <div class="kpi">
+    <span class="kpi-label">{t('network.transcodeDuration')}</span>
+    <span class="kpi-value">{Utils.formatHours((stats.totalTranscodeDuration || 0) / 3600)}</span>
+    <span class="kpi-note">{t('network.transcodeDurationDesc')}</span>
   </div>
 </div>
-
 <div class="dash-grid-2">
   <ChartCard id="chart-net-transcode-hourly" title={t('network.directVsTranscodeByHour')} subtitle={t('network.directVsTranscodeByHourDesc')} height={280} draw={drawHours} />
   <ChartCard id="chart-net-client-transcode" title={t('network.transcodeByClient')} subtitle={t('network.transcodeByClientDesc')} height={280} draw={drawClients} />
@@ -131,14 +118,13 @@
 </div>
 
 <div class="card">
-  <CardHeader title="🌍 {t('ui.whereConnectionsComeFrom')}" subtitle={t('ui.locationOfRecordedClientIpAddresses')} />
+  <CardHeader title={t('ui.whereConnectionsComeFrom')} subtitle={t('ui.locationOfRecordedClientIpAddresses')} />
   <div class="u-p-1">
     <div class="ranking-list">
       {#if geo.error}<p role="status">{geo.error}</p>{/if}
       {#if geo.message}<p role="status">{geo.message}</p>{/if}
       {#each (geo.locations || []).slice(0, 10) as location, index (index)}
         <div class="ranking-item">
-          <span class="ranking-badge">🌍</span>
           <span class="ranking-name">{place(location)}</span>
           <span class="ranking-value">{I18n.tn('count.plays', location.sessions)}</span>
         </div>

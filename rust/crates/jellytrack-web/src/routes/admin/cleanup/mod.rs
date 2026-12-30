@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use jellytrack_db::{Database, api_time, parse_time};
+use jellytrack_stats::load_completion_rules;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -81,7 +82,10 @@ pub async fn admin_cleanup(State(state): State<AppState>) -> Response {
         fetch_cleanup_media(&state.db),
         fetch_cleanup_history(&state.db),
         fetch_never_watched_roots(&state.db),
-        load_completion_rules(&state.db),
+        async {
+            let rules = load_completion_rules(&state.db).await.unwrap_or_default();
+            serde_json::from_str(&rules).unwrap_or(Value::Null)
+        },
     );
     let (Ok(rows), Ok(history)) = (media_res, hist_res) else {
         return server_error("Impossible de lire les médias.");
@@ -323,19 +327,6 @@ async fn fetch_never_watched_roots(db: &Database) -> Result<Vec<String>, sqlx::E
         Database::Sqlite(pool) => sqlx::query_scalar(eligible_sql).fetch_all(pool).await,
         Database::Postgres(pool) => sqlx::query_scalar(eligible_sql).fetch_all(pool).await,
     }
-}
-
-async fn load_completion_rules(db: &Database) -> Value {
-    let sql =
-        r#"SELECT CAST("resolutionThresholds" AS TEXT) FROM "GlobalSettings" WHERE "id"='global'"#;
-    let raw: Option<Option<String>> = match db {
-        Database::Sqlite(pool) => sqlx::query_scalar(sql).fetch_optional(pool).await.ok(),
-        Database::Postgres(pool) => sqlx::query_scalar(sql).fetch_optional(pool).await.ok(),
-    };
-    raw.flatten()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("completionRules").cloned())
-        .unwrap_or(Value::Null)
 }
 
 fn normalize_title_separators(title: &str) -> String {

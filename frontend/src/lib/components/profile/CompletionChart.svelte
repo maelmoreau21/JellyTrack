@@ -1,19 +1,20 @@
 <script lang="ts">
   // Share of complete, partial and abandoned playbacks. The legend hides and shows each part.
   import type { App } from '../../runtime/app';
+  import { token } from '../../runtime/palette';
   import Chart from '../Chart.svelte';
   import { axisColor, baseOptions, describeChart, drawChart, themeColor, type ChartInstance } from './profile-charts';
   import type { CompletionShare } from './types';
 
   let { app, completion }: { app: App; completion: CompletionShare[] } = $props();
 
-  const COLORS: Record<string, string> = { completed: '#22c55e', partial: '#f59e0b', abandoned: '#ef4444' };
+  const COLORS: Record<string, string> = { completed: 'accent', partial: 'series-4', abandoned: 'destructive' };
   const t = (key: string, fallback = '') => String(app.I18n.t(key) || fallback);
 
   // Chart.js draws clockwise: the reversed order keeps the counterclockwise
   // arrangement starting at 3 o'clock, without changing values or labels.
   const parts = $derived(completion.filter(item => item.value > 0).reverse().map((item, index) => ({
-    index, value: item.value, label: t('dashboard.' + item.name, item.name), color: COLORS[item.name] || '#71717a',
+    index, value: item.value, label: t('dashboard.' + item.name, item.name), color: token(COLORS[item.name] || 'muted-foreground'),
   })));
   const labels = $derived(parts.map(part => part.label));
   const values = $derived(parts.map(part => part.value));

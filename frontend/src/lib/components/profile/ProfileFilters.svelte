@@ -16,9 +16,9 @@
   const direct = playMethod(t, 'DirectPlay');
   const PRESETS = [
     { preset: 'all', label: t('common.all') },
-    { preset: 'transcode', label: `⚡ ${conversion.label}`, hint: conversion.hint },
-    { preset: 'directPlay', label: `🚀 ${direct.label}`, hint: direct.hint },
-    { preset: '4k', label: '🌟 4K' },
+    { preset: 'transcode', label: `${conversion.label}`, hint: conversion.hint },
+    { preset: 'directPlay', label: `${direct.label}`, hint: direct.hint },
+    { preset: '4k', label: '4K' },
     { preset: 'zapped', label: t('logs.quickZapped') },
   ];
   const { params } = $derived(view);
@@ -110,7 +110,7 @@
   <div class="profile-filter-divider">
     <div class="profile-filter-controls">
       <label class="profile-checkbox"><input name="hideZapped" type="checkbox" checked={params.get('hideZapped') !== 'false'} disabled={model.loading} onchange={() => submit()}>{t('logs.hideZapped')}</label>
-      <button type="button" class="btn btn-secondary btn-sm" id="profile-filter-toggle" aria-expanded={advancedOpen} disabled={model.loading} onclick={toggleAdvanced}>☷ {t('common.filters')}</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="profile-filter-toggle" aria-expanded={advancedOpen} disabled={model.loading} onclick={toggleAdvanced}>{t('common.filters')}</button>
       {#if filtered}
         <button type="button" class="btn btn-ghost btn-sm profile-reset" id="profile-filter-reset" disabled={model.loading} onclick={() => model.clearFilters()}>↶ {t('common.reset')}</button>
       {/if}

@@ -1,8 +1,12 @@
 <script lang="ts">
   import DeepInsights from './DeepInsights.svelte';
   import GranularStats from './GranularStats.svelte';
+  import Habits from './Habits.svelte';
+  import PeakHours from './PeakHours.svelte';
   import { useDashboard } from './context';
-  import type { DeepData, GranularData } from './types';
+  import type { DashboardData, DeepData, GranularData, PredictionsData } from './types';
+
+  let { data, peaks }: { data: DashboardData | undefined; peaks: NonNullable<PredictionsData['peakPredictions']> } = $props();
 
   const { app, view } = useDashboard();
   const { API, Toast } = app;
@@ -32,6 +36,15 @@
   }
 </script>
 
+<!-- Charts need a visible tab to be measured. -->
+{#if view.tab === 'analytics'}
+  <div class="u-flex u-col u-gap-1_5 u-mb-1_5">
+    {#key data}
+      {#if data}<Habits {data} />{/if}
+    {/key}
+    {#if peaks.length}<PeakHours predicted={peaks} />{/if}
+  </div>
+{/if}
 <div class="u-mb-1_5" id="dash-deep-insights-container">
   {#key result}
     {#if result}<DeepInsights data={result.deep} />{/if}

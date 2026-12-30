@@ -81,6 +81,9 @@ function seed(script, ...args) { execFileSync(process.env.PYTHON || 'python', ['
     await adminPage.setViewportSize({ width: 390, height: 844 }); await adminPage.waitForTimeout(500); await importer.screenshot({ path: path.join(output, 'history-import-mobile.png') }); check('history import fits mobile viewport', await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await adminPage.setViewportSize({ width: 1280, height: 720 });
     await importer.locator('[data-action=import-history]').click(); await importer.locator('.settings-message.success').waitFor();
     const imported = await admin.request.get('/api/history?days=all').then(response => response.json()); check('imported history is listed', imported.items.some(item => item.startedAt?.startsWith('2024-05-01')));
+    await importer.locator('[data-action=undo-import]').click(); await importer.locator('[data-action=undo-import]').waitFor({ state: 'detached' });
+    const undone = await admin.request.get('/api/history?days=all').then(response => response.json()); check('an import can be undone', !undone.items.some(item => item.startedAt?.startsWith('2024-05-01')) && undone.items.length > 0);
+    await adminPage.goto('/no-such-page'); await adminPage.getByRole('link', { name: 'Retour à l\'accueil' }).waitFor(); check('an unknown address says so', true); await adminPage.goto('/settings/dataBackups');
     await adminPage.locator('form[data-form=import] input[type=file]').setInputFiles({ name: 'restore.jtb', mimeType: 'application/octet-stream', buffer: archive });
     const restored = adminPage.waitForResponse(response => response.url().endsWith('/api/backup/import'));
     await adminPage.locator('form[data-form=import] button[type=submit]').click(); check('encrypted archive can be imported from the UI', (await restored).status() === 200);

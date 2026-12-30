@@ -51,7 +51,7 @@ async fn sqlite_open_creates_parent_dir_runs_migrations_and_enables_pragmas() {
     let version_nums: Vec<i64> = versions.iter().map(|(v, _)| *v).collect();
     assert_eq!(
         version_nums,
-        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     );
     for (_, applied_at) in &versions {
         parse_time(applied_at).unwrap();

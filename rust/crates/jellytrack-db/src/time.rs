@@ -1,6 +1,9 @@
 //! Timestamp parsing and formatting for every form stored in SQLite or printed by PostgreSQL.
 
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
+use sqlx::encode::IsNull;
+use sqlx::error::BoxDynError;
+use sqlx::{Encode, Postgres, Sqlite, Type};
 
 use crate::error::{DbError, DbResult};
 
@@ -58,6 +61,41 @@ pub fn api_time(raw: String) -> String {
     match parse_time(&raw) {
         Ok(parsed) => format_utc(parsed),
         Err(_) => raw,
+    }
+}
+
+/// A date bound to either database: `TIMESTAMPTZ` on PostgreSQL, and on SQLite the text of
+/// [`format_utc`], which every stored date uses because dates are compared as text.
+#[derive(Debug, Clone, Copy)]
+pub struct Timestamp(pub DateTime<Utc>);
+
+impl Type<Sqlite> for Timestamp {
+    fn type_info() -> <Sqlite as sqlx::Database>::TypeInfo {
+        <String as Type<Sqlite>>::type_info()
+    }
+}
+
+impl Encode<'_, Sqlite> for Timestamp {
+    fn encode_by_ref(
+        &self,
+        buf: &mut <Sqlite as sqlx::Database>::ArgumentBuffer,
+    ) -> Result<IsNull, BoxDynError> {
+        <String as Encode<'_, Sqlite>>::encode(format_utc(self.0), buf)
+    }
+}
+
+impl Type<Postgres> for Timestamp {
+    fn type_info() -> <Postgres as sqlx::Database>::TypeInfo {
+        <DateTime<Utc> as Type<Postgres>>::type_info()
+    }
+}
+
+impl Encode<'_, Postgres> for Timestamp {
+    fn encode_by_ref(
+        &self,
+        buf: &mut <Postgres as sqlx::Database>::ArgumentBuffer,
+    ) -> Result<IsNull, BoxDynError> {
+        <DateTime<Utc> as Encode<'_, Postgres>>::encode_by_ref(&self.0, buf)
     }
 }
 

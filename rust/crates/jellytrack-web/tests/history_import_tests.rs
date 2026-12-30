@@ -189,6 +189,21 @@ async fn a_plugin_backup_is_previewed_then_added_once() {
             3
         );
 
+        // Undoing leaves what JellyTrack recorded itself, and no trace of the lost title.
+        let uri = "/api/backup/import-history?serverId=s";
+        assert_eq!(client.get(&who, uri).await.1["imported"], 2);
+        let (status, undone) = client.send(&who, Method::DELETE, uri, Value::Null).await;
+        assert_eq!((status, &undone["removed"]), (StatusCode::OK, &json!(2)));
+        assert_eq!(client.number(PLAYS).await, 1);
+        assert_eq!(
+            client
+                .number(r#"SELECT CAST(COUNT(*) AS BIGINT) FROM "Media""#)
+                .await,
+            3
+        );
+        send("serverId=s&keepMissing=true").await;
+        assert_eq!(client.number(PLAYS).await, 3);
+
         // Accounts and titles belong to one server.
         let (_, elsewhere) = send("serverId=other&dryRun=true").await;
         assert_eq!(counts(&elsewhere)[3], 5);

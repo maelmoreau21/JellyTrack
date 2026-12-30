@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use jellytrack_core::identity::{jellyfin_id_forms, normalize_id};
-use jellytrack_db::{Database, excluded_libraries_clause, format_utc, parse_time};
+use jellytrack_db::{
+    Database, Timestamp, excluded_libraries_clause, format_utc, on_pool, parse_time,
+};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -88,6 +90,53 @@ where
         store(db, &options.server_id, &media, &plays).await?;
     }
     Ok(report)
+}
+
+/// Playbacks added by [`import_history`], recognized by their source event.
+const IMPORTED: &str = r#""serverId"=? AND "sourceEventId" LIKE 'import:%'"#;
+
+/// Counts the imported playbacks of a server.
+pub async fn count_imported_history(db: &Database, server_id: &str) -> BackupResult<i64> {
+    let sql = db.bind(format!(
+        r#"SELECT CAST(COUNT(*) AS BIGINT) FROM "PlaybackHistory" WHERE {IMPORTED}"#
+    ));
+    on_pool!(db, pool => {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(&*sql))
+            .bind(server_id)
+            .fetch_one(pool)
+            .await
+    })
+    .map_err(failed("count imported playbacks"))
+}
+
+/// Removes every imported playback of a server, with the titles that only existed for them.
+/// Returns how many playbacks were removed.
+pub async fn undo_history_import(db: &Database, server_id: &str) -> BackupResult<u64> {
+    let plays = db.bind(format!(r#"DELETE FROM "PlaybackHistory" WHERE {IMPORTED}"#));
+    // A synchronized title always has a library or a duration.
+    let titles = db.bind(
+        r#"DELETE FROM "Media" WHERE "serverId"=? AND "isAvailable"=0 AND "libraryName" IS NULL AND "durationMs" IS NULL AND "providerIds"='{}'
+           AND NOT EXISTS(SELECT 1 FROM "PlaybackHistory" p WHERE p."mediaId"="Media"."id")
+           AND NOT EXISTS(SELECT 1 FROM "ActiveStream" a WHERE a."mediaId"="Media"."id")"#,
+    );
+    let removed: Result<u64, sqlx::Error> = on_pool!(db, pool => {
+        async {
+            let mut tx = pool.begin().await?;
+            let removed = sqlx::query(sqlx::AssertSqlSafe(&*plays))
+                .bind(server_id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            sqlx::query(sqlx::AssertSqlSafe(&*titles))
+                .bind(server_id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            Ok(removed)
+        }
+        .await
+    });
+    removed.map_err(failed("undo history import"))
 }
 
 fn plan(
@@ -197,12 +246,7 @@ macro_rules! rows_of_server {
     ($db:expr, $sql:expr, $server_id:expr, $context:expr) => {{
         let sql = $db.bind($sql);
         let query = sqlx::AssertSqlSafe(&*sql);
-        match $db {
-            Database::Sqlite(pool) => sqlx::query_as(query).bind($server_id).fetch_all(pool).await,
-            Database::Postgres(pool) => {
-                sqlx::query_as(query).bind($server_id).fetch_all(pool).await
-            }
-        }
+        on_pool!($db, pool => sqlx::query_as(query).bind($server_id).fetch_all(pool).await)
         .map_err(failed($context))
     }};
 }
@@ -275,49 +319,38 @@ async fn store(
     let play_sql = db.bind(
         r#"INSERT INTO "PlaybackHistory" ("id","serverId","userId","mediaId","playMethod","eventSource","sourceEventId","clientName","deviceName","durationWatched","startedAt","endedAt") VALUES (?,?,?,?,?,'playback',?,?,?,?,?,?) ON CONFLICT("serverId","sourceEventId") DO NOTHING"#,
     );
-    // Both drivers run the same statements; `INTEGER` is 32-bit on PostgreSQL and
-    // SQLite stores timestamps as text.
-    macro_rules! insert {
-        ($pool:expr, $time:expr) => {{
-            let mut tx = $pool
-                .begin()
+    on_pool!(db, pool => {
+        let mut tx = pool.begin().await.map_err(failed("begin history import"))?;
+        for title in media {
+            sqlx::query(sqlx::AssertSqlSafe(&*media_sql))
+                .bind(&title.id)
+                .bind(server_id)
+                .bind(&title.jellyfin_id)
+                .bind(&title.title)
+                .bind(&title.media_type)
+                .bind(&title.parent)
+                .execute(&mut *tx)
                 .await
-                .map_err(failed("begin history import"))?;
-            for title in media {
-                sqlx::query(sqlx::AssertSqlSafe(&*media_sql))
-                    .bind(&title.id)
-                    .bind(server_id)
-                    .bind(&title.jellyfin_id)
-                    .bind(&title.title)
-                    .bind(&title.media_type)
-                    .bind(&title.parent)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(failed("import title"))?;
-            }
-            for new in plays {
-                let play = &new.play;
-                sqlx::query(sqlx::AssertSqlSafe(&*play_sql))
-                    .bind(Uuid::new_v4().to_string())
-                    .bind(server_id)
-                    .bind(&new.user_id)
-                    .bind(&new.media_id)
-                    .bind(play.method)
-                    .bind(&new.source_event_id)
-                    .bind(&play.client)
-                    .bind(&play.device)
-                    .bind(i32::try_from(play.seconds).unwrap_or(i32::MAX))
-                    .bind($time(play.started))
-                    .bind($time(play.started + Duration::seconds(play.seconds)))
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(failed("import playback"))?;
-            }
-            tx.commit().await.map_err(failed("commit history import"))
-        }};
-    }
-    match db {
-        Database::Sqlite(pool) => insert!(pool, format_utc),
-        Database::Postgres(pool) => insert!(pool, std::convert::identity),
-    }
+                .map_err(failed("import title"))?;
+        }
+        for new in plays {
+            let play = &new.play;
+            sqlx::query(sqlx::AssertSqlSafe(&*play_sql))
+                .bind(Uuid::new_v4().to_string())
+                .bind(server_id)
+                .bind(&new.user_id)
+                .bind(&new.media_id)
+                .bind(play.method)
+                .bind(&new.source_event_id)
+                .bind(&play.client)
+                .bind(&play.device)
+                .bind(play.seconds)
+                .bind(Timestamp(play.started))
+                .bind(Timestamp(play.started + Duration::seconds(play.seconds)))
+                .execute(&mut *tx)
+                .await
+                .map_err(failed("import playback"))?;
+        }
+        tx.commit().await.map_err(failed("commit history import"))
+    })
 }

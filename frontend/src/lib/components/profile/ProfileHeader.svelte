@@ -23,11 +23,11 @@
       {/if}
     </div>
     <div>
-      <h1>{t('userProfile.profile', { name: username })}</h1>
+      <h1>{username}</h1>
       {#if app.State.user?.isAdmin}<p>{t('userProfile.jellyfinId')} {jellyfinId}</p>{/if}
     </div>
   </div>
   {#if wrappedVisible}
-    <a class="profile-wrapped" href="/wrapped/{encodeURIComponent(data.id || userId)}?serverId={encodeURIComponent(data.serverId || '')}" data-link>🎁 {t('userProfile.viewWrapped')}</a>
+    <a class="btn btn-secondary" href="/wrapped/{encodeURIComponent(data.id || userId)}?serverId={encodeURIComponent(data.serverId || '')}" data-link>{t('userProfile.viewWrapped')}</a>
   {/if}
 </header>

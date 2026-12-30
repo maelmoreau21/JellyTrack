@@ -21,13 +21,13 @@
   const HEALTH_TABS = ['cleanup', 'security', 'logs'] as const;
   type HealthTab = typeof HEALTH_TABS[number];
   // Former addresses of the health page.
-  const ALIASES = ['log-health', 'plugin-health', 'system-health'];
+  const ALIASES = ['cleanup', 'log-health', 'plugin-health', 'system-health'];
 
   let { app, page }: { app: App; page: string } = $props();
   const { State, API, Router } = untrack(() => app);
   const signal = State.pageController.signal;
   // Any address that is not a page of its own shows the health page.
-  const view = untrack(() => ['cleanup', 'plugin-diagnostics', 'server-compare'].includes(page) ? page : 'health');
+  const view = untrack(() => ['plugin-diagnostics', 'server-compare'].includes(page) ? page : 'health');
   const redirected = untrack(() => ALIASES.includes(page));
 
   const admin = createAdmin(untrack(() => app), redraw);
@@ -56,7 +56,7 @@
   });
 
   onMount(() => {
-    if (redirected) void Router.navigate('/admin/health', true);
+    if (redirected) void Router.navigate('/admin/health' + location.search, true);
     else void load();
   });
 
@@ -84,8 +84,7 @@
       redraw();
     }
     try {
-      if (view === 'cleanup') cleanup.data = await API.getJSON<CleanupResponse>('/api/admin/cleanup');
-      else if (view === 'server-compare') comparison = await API.getJSON<CompareResponse>('/api/admin/server-compare' + compareQuery());
+      if (view === 'server-compare') comparison = await API.getJSON<CompareResponse>('/api/admin/server-compare' + compareQuery());
       else if (view === 'plugin-diagnostics') plugin.data = await API.getJSON('/api/admin/plugin/health');
       else {
         health = await API.getJSON<HealthResponse>('/api/admin/health');
@@ -154,12 +153,8 @@
   }
 </script>
 
-{#snippet cleanupPanel()}
-  <CleanupPanel {admin} view={cleanup} onkind={selectKind} ondelete={openDelete} onretry={loadCleanup} />
-{/snippet}
-
 {#snippet healthPage(data: HealthResponse)}
-  <HealthOverview {admin} health={data} {cleanup} {monitorStatus} />
+  <HealthOverview {admin} health={data} {monitorStatus} />
   <Tabs
     name="health"
     selected={tab}
@@ -175,7 +170,11 @@
       <section class="ar-section">
         <h2>{@html glyph('eraser')}{t('ui.smartMediaCleanupHygiene')}</h2>
         <p class="ar-muted">{t('ui.findAndDeleteUnplayedAbandonedOrDuplicate')}</p>
-        {@render cleanupPanel()}
+        <CleanupPanel {admin} view={cleanup} onkind={selectKind} ondelete={openDelete} onretry={loadCleanup} />
+        <details class="ar-go-extras">
+          <summary>{t('ui.databaseMaintenance')}</summary>
+          <p><a href="/admin/maintenance" data-link>{t('ui.orphanedSessions')} · {t('ui.duplicateUsers')} · {t('ui.fragmentedPlays')}</a></p>
+        </details>
       </section>
     {:else if tab === 'security'}
       <SecurityPanel {admin} {alerts} {plugin} />
@@ -199,20 +198,13 @@
   <!-- One element to replace, so that the page keeps its scroll position. -->
   {#key revision}
     <div
-      class="admin-recovery {view === 'server-compare' ? 'ar-compare' : view === 'cleanup' ? 'ar-cleanup-page' : 'ar-health-page'}"
+      class="admin-recovery {view === 'server-compare' ? 'ar-compare' : 'ar-health-page'}"
       bind:this={container}
     >
       {#if loading}
         <div class="ar-loading" role="status">{t('common.loading')}</div>
       {:else if failure}
         <div class="ar-error" role="alert">{failure} <ActionButton action="retry" label={t('common.refresh')} onclick={load} /></div>
-      {:else if view === 'cleanup'}
-        <PageHeader title={t('cleanup.title')} />
-        {@render cleanupPanel()}
-        <details class="ar-go-extras">
-          <summary>{t('ui.databaseMaintenance')}</summary>
-          <p><a href="/admin/maintenance" data-link>{t('ui.orphanedSessions')} · {t('ui.duplicateUsers')} · {t('ui.fragmentedPlays')}</a></p>
-        </details>
       {:else if view === 'plugin-diagnostics'}
         <PageHeader title={t('pluginHealth.title')} help={t('pluginHealth.description')} icon="health" />
         <PluginPanel {admin} {plugin} />

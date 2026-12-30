@@ -1,6 +1,7 @@
 <script lang="ts">
   // Hours watched on each of the last thirty days.
   import type { App } from '../../runtime/app';
+  import { series } from '../../runtime/palette';
   import Chart from '../Chart.svelte';
   import { barConfig, baseOptions, describeChart, drawChart, type ChartAxis } from './profile-charts';
   import type { DailyHours } from './types';
@@ -21,7 +22,7 @@
     x.ticks.callback = function (this: ChartAxis, value: number, index: number) { return index % 5 === 0 ? this.getLabelForValue(value) : ''; };
     options.layout = { padding: { left: 16, right: 10, top: 10, bottom: 0 } };
     options.plugins.tooltip.callbacks = { label: (context: { parsed: { y: number } }) => formatHours(context.parsed.y) };
-    drawChart(charts, id, barConfig(String(app.I18n.t('playback.plays')), labels, values, '#0ea5e9', options));
+    drawChart(charts, id, barConfig(String(app.I18n.t('playback.plays')), labels, values, series(0), options));
   }
 </script>
 

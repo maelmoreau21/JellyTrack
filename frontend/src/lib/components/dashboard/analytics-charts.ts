@@ -1,15 +1,15 @@
 // Charts of the detailed tab, from the answers of /api/stats/granular and /api/stats/deep.
+import { series as colour, token } from '../../runtime/palette';
 import { playMethod } from '../playback/method';
 import type { DashboardContext } from './context';
 import type { Draw } from './overview-charts';
 import type { DailyRow, DeepData, GranularData, NamedValue } from './types';
 
-const PALETTE = ['#38bdf8', '#22c55e', '#f59e0b', '#a855f7', '#ec4899', '#6366f1', '#14b8a6', '#f43f5e'];
 const SEGMENTS = [
-  { name: 'skipped', color: '#ef4444' },
-  { name: 'abandoned', color: '#f97316' },
-  { name: 'almost', color: '#eab308' },
-  { name: 'finished', color: '#22c55e' },
+  { name: 'skipped', tint: () => colour(7) },
+  { name: 'abandoned', tint: () => colour(1) },
+  { name: 'almost', tint: () => colour(3) },
+  { name: 'finished', tint: () => colour(0) },
 ];
 
 const hasValue = (rows: { value?: number }[]) => rows.some(row => (row.value || 0) > 0);
@@ -32,7 +32,6 @@ export function granularCharts(context: DashboardContext, data: GranularData, de
     if (!daily.length) return charts.showEmpty(id, t('ui.noDailyPlays'));
     charts.renderBar(id, daily.map(row => row.time), daily.map(row => Number(row.totalPlays || 0)), {
       label: t('granular.playsPerDay'),
-      backgroundColors: '#38bdf8',
       onClick: (index: number) => openHistory(oneDay(daily[index])),
     });
   };
@@ -41,7 +40,6 @@ export function granularCharts(context: DashboardContext, data: GranularData, de
     if (!daily.length) return charts.showEmpty(id, t('ui.noRecordedDuration'));
     charts.renderArea(id, daily.map(row => row.time), daily.map(row => Number(row.totalDuration || 0)), {
       label: t('granular.durationPerDay'),
-      color: '#a855f7',
       isHours: true,
       onClick: (index: number) => openHistory(oneDay(daily[index])),
     });
@@ -52,7 +50,7 @@ export function granularCharts(context: DashboardContext, data: GranularData, de
     const series = libraries.map((library, index) => ({
       label: libraryName(library),
       data: daily.map(row => Number(row[`${library}_${measure}`] || 0)),
-      color: PALETTE[index % PALETTE.length],
+      color: colour(index),
     }));
     charts.renderStackedBar(id, daily.map(row => row.time), series, {
       isHours: measure === 'duration',
@@ -60,21 +58,15 @@ export function granularCharts(context: DashboardContext, data: GranularData, de
     });
   };
 
-  const playsByHour: Draw = (charts, id) => {
-    if (!hourly.length) return charts.showEmpty(id, t('ui.noHourlyData'));
-    charts.renderBar(id, hourly.map(row => row.time), hourly.map(row => Number(row.plays || 0)), { label: t('playback.plays'), backgroundColors: '#eab308' });
-  };
-
   const durationByHour: Draw = (charts, id) => {
     if (!hourly.length) return charts.showEmpty(id, t('ui.noHourlyData'));
-    charts.renderArea(id, hourly.map(row => row.time), hourly.map(row => Number(row.duration || 0)), { label: t('ui.totalTimeH'), color: '#22c55e', isHours: true });
+    charts.renderArea(id, hourly.map(row => row.time), hourly.map(row => Number(row.duration || 0)), { label: t('ui.totalTimeH'), isHours: true });
   };
 
   const completionByLibrary: Draw = (charts, id) => {
     const rows = data.dropOffData || [];
     if (!rows.length) return charts.showEmpty(id, t('ui.noCompletionData'));
     charts.renderHorizontalBar(id, rows.map(row => libraryName(row.time) || t('granular.unassignedLibrary')), rows.map(row => Number(row.completion || 0)), {
-      backgroundColors: '#8b5cf6',
       label: t('granular.completionPct'),
       onClick: (index: number) => openHistory({ library: String(rows[index]?.time) }),
     });
@@ -85,7 +77,7 @@ export function granularCharts(context: DashboardContext, data: GranularData, de
     const values = SEGMENTS.map(segment => counts.get(segment.name) || 0);
     if (!values.some(value => value > 0)) return charts.showEmpty(id, t('common.noData'));
     charts.renderDoughnut(id, SEGMENTS.map(segment => t(`granular.${segment.name}`)), values, {
-      colors: SEGMENTS.map(segment => segment.color),
+      colors: SEGMENTS.map(segment => segment.tint()),
       onClick: (index: number) => openHistory({ completion: SEGMENTS[index]?.name ?? '' }),
     });
   };
@@ -103,7 +95,6 @@ export function granularCharts(context: DashboardContext, data: GranularData, de
     durationPerDay,
     playsByLibrary: byLibrary('plays'),
     durationByLibrary: byLibrary('duration'),
-    playsByHour,
     durationByHour,
     completionByLibrary,
     abandonment,
@@ -128,7 +119,7 @@ export function deepCharts(context: DashboardContext, data: DeepData) {
     if (!hasValue(rows)) return charts.showEmpty(id, t('ui.noStreamingMethod'));
     const methods = rows.map(row => playMethod(t, row.name));
     charts.renderDoughnut(id, methods.map(method => method.label), numbers(rows), {
-      colors: methods.map(method => method.color),
+      colors: methods.map(method => token(method.color)),
       isHours: false,
     });
   };

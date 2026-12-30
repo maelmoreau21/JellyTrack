@@ -28,7 +28,7 @@
     {#snippet row(session)}
       <tr>
         <td><a data-link href={s.profileLink(session)}>{session.username || s.t('unknown')}</a></td>
-        <td><button type="button" class="mr-person-inline" data-session-detail={session.id} onclick={() => onsession(session.id)}>{s.date(session.startedAt)}</button></td>
+        <td class="mr-date"><button type="button" class="mr-person-inline" data-session-detail={session.id} onclick={() => onsession(session.id)}>{s.date(session.startedAt)}</button></td>
         <td class="mr-md"><MethodBadge app={s.app} method={session.playMethod} media={{ type: item.type }} /></td>
         <td>{session.audioLanguage || s.t('unknown')}{session.audioCodec ? ` (${session.audioCodec})` : ''}</td>
         {#if !music}<td class="mr-lg">{session.subtitleLanguage || s.t('mediaProfile.none')}</td>{/if}

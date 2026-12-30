@@ -23,10 +23,10 @@
   const sourceName = (source = '') => SOURCES[source] ? d(SOURCES[source]) : source;
 
   const SERIES = [
-    ['cleanupOps', '#10b981'],
-    ['monitorErrors', '#0ea5e9'],
-    ['syncErrors', '#f59e0b'],
-    ['backupErrors', '#ef4444'],
+    ['cleanupOps', 'var(--series-3)'],
+    ['monitorErrors', 'var(--series-1)'],
+    ['syncErrors', 'var(--series-4)'],
+    ['backupErrors', 'var(--series-8)'],
   ] as const;
 
   const timeline = $derived(health.anomalyTimeline || []);

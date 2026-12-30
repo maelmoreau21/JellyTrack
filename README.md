@@ -77,7 +77,7 @@ Screenshots taken with synthetic data, not a live production deployment.
 | **Media library** | Movies, series, music and other media, with details and collections. |
 | **Users** | Activity, individual profiles, statistics and Wrapped. |
 | **Monthly recap** | 30-day summary, image download and Discord post. Administrators only, unless opened to standard users in Settings > Notifications. |
-| **History import** | Adds the plays recorded by the Playback Reporting plugin or Jellystat, with a preview and without duplicates (Settings > Backups). |
+| **History import** | Adds the plays recorded by the Playback Reporting plugin or Jellystat, with a preview, without duplicates, and can be undone (Settings > Backups). |
 | **Telemetry** | Pause/resume, seek, progress and audio/subtitle changes, when the client and plugin report them. |
 | **Multiple servers** | Several Jellyfin servers, with account association and private multi-server Wrapped ([details](docs/MULTISERVER_IDENTITIES.md)). |
 | **Administration** | System health, cleanup, scheduler, encrypted backups and configuration. |

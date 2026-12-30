@@ -65,7 +65,7 @@
       {/if}
     </span>
     <div>
-      <a href={mediaLink(item)} data-link>{item.title}</a>{#if multiServer}<Badge text={item.serverName || item.serverId || ''} kind="badge-info" />{/if}
+      <a href={mediaLink(item)} data-link>{item.title}</a>{#if multiServer}<Badge text={item.serverName || item.serverId || ''} kind="badge-secondary" />{/if}
       <div class="text-muted-foreground text-xs">{item.mediaSubtitle || item.library || ''}</div>
       {#if item.versionName}<Badge text={item.versionName} kind="badge-info" />{/if}
       <div class="history-mobile-info">{[item.resolution, playMethod(app.I18n.t, method, item).label, app.Utils.formatMs(item.durationMs), item.clientName].filter(Boolean).join(' · ')}</div>
@@ -80,7 +80,7 @@
 {:else if column === 'status'}
   <MethodBadge {app} {method} media={item} /><!-- No space between badges.
   -->{#if item.isReconnection}<Badge text={t('logs.reconnection')} kind="badge-info" />{/if}<!--
-  -->{#if positive(item.pauseCount) >= 2}<Badge text="{t('logs.colPauseCount')} ({item.pauseCount})" kind="badge-warning" />{/if}
+  -->{#if positive(item.pauseCount) >= 2}<Badge text="{t('logs.colPauseCount')} ({item.pauseCount})" kind="badge-secondary" />{/if}
 {:else if column === 'resolution'}
   {['Audio', 'Track', 'AudioBook'].includes(item.type || '') ? '—' : item.resolution || '—'}
 {:else if column === 'audioBitrate'}
@@ -88,7 +88,7 @@
 {:else if column === 'codecs'}
   {codecs}
 {:else if column === 'duration'}
-  {#if item.isActuallyActive}<Badge text={t('logs.inProgress')} kind="badge-warning" />{:else}{app.Utils.formatMs(item.durationMs)}{/if}
+  {#if item.isActuallyActive}<Badge text={t('logs.inProgress')} kind="badge-success" />{:else}{app.Utils.formatMs(item.durationMs)}{/if}
 {:else}
   {positive(item[column])}
 {/if}

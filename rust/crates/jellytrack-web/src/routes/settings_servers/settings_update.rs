@@ -50,6 +50,8 @@ pub async fn update_settings(
 
     // Names only: values can contain the Discord webhook URL.
     let audit_details = json!({ "fields": changed });
+    // The dashboard must not go on showing the former figures.
+    state.dashboard_cache.clear();
     record_audit(
         &state,
         Some(&principal),

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use chrono::{DateTime, Duration, Utc};
-use jellytrack_db::{Database, format_utc, parse_time};
+use jellytrack_db::{Database, Timestamp, on_pool, parse_time};
 use sqlx::Row;
 
 use crate::error::{StatsError, StatsResult};
@@ -44,11 +44,12 @@ struct MergedClusterSummary {
     final_ended: Option<DateTime<Utc>>,
 }
 
-struct MergeSql {
-    tel: Cow<'static, str>,
-    stream: Cow<'static, str>,
-    delete_dup: Cow<'static, str>,
-    update_leader: Cow<'static, str>,
+struct MergeSql<'a> {
+    tel: Cow<'a, str>,
+    stream: Cow<'a, str>,
+    reached: Cow<'a, str>,
+    delete_dup: Cow<'a, str>,
+    update_leader: Cow<'a, str>,
 }
 
 /// Reports whether the sessions already merged cover the media (>= 90%): what
@@ -64,7 +65,8 @@ fn watched_again(cluster: &[PlayItem]) -> bool {
 
 /// Merges the fragments of one interrupted view (same user and media within the
 /// merge window). Downloads always count as complete views, and a song played
-/// several times in a row was heard several times: neither is ever merged.
+/// several times in a row was heard several times: neither is ever merged. Imported
+/// playbacks are left alone too, so that an import can be undone.
 pub async fn consolidate_playback_history(
     db: &Database,
     merge_window_minutes: i64,
@@ -76,7 +78,7 @@ pub async fn consolidate_playback_history(
     };
     let merge_window = Duration::minutes(window_mins);
 
-    let candidates_sql = r#"SELECT p."serverId", p."userId", p."mediaId" FROM "PlaybackHistory" p JOIN "Media" m ON m."id" = p."mediaId" WHERE p."userId" IS NOT NULL AND p."eventSource" <> 'download' AND m."type" NOT IN ('Audio', 'Track', 'MusicAlbum') GROUP BY p."serverId", p."userId", p."mediaId" HAVING COUNT(p."id") > 1"#;
+    let candidates_sql = r#"SELECT p."serverId", p."userId", p."mediaId" FROM "PlaybackHistory" p JOIN "Media" m ON m."id" = p."mediaId" WHERE p."userId" IS NOT NULL AND p."eventSource" <> 'download' AND COALESCE(p."sourceEventId",'') NOT LIKE 'import:%' AND m."type" NOT IN ('Audio', 'Track', 'MusicAlbum') GROUP BY p."serverId", p."userId", p."mediaId" HAVING COUNT(p."id") > 1"#;
     let candidates = fetch_candidate_groups(db, candidates_sql).await?;
 
     let mut clusters_merged: u64 = 0;
@@ -164,7 +166,7 @@ async fn fetch_candidate_groups(db: &Database, sql: &str) -> StatsResult<Vec<Gro
 
 async fn fetch_group_sessions(db: &Database, group: &GroupKey) -> StatsResult<Vec<PlayItem>> {
     let sql = db.bind(
-        r#"SELECT p."id", CAST(p."startedAt" AS TEXT), CAST(p."endedAt" AS TEXT), CAST(p."durationWatched" AS BIGINT), p."pauseCount", p."seekCount", p."rewatchCount", p."speedChangeCount", p."audioChanges", p."subtitleChanges", COALESCE(m."durationMs", 0) FROM "PlaybackHistory" p JOIN "Media" m ON m."id" = p."mediaId" WHERE p."serverId" = ? AND p."userId" = ? AND p."mediaId" = ? AND p."eventSource" <> 'download' ORDER BY p."startedAt" ASC"#,
+        r#"SELECT p."id", CAST(p."startedAt" AS TEXT), CAST(p."endedAt" AS TEXT), CAST(p."durationWatched" AS BIGINT), p."pauseCount", p."seekCount", p."rewatchCount", p."speedChangeCount", p."audioChanges", p."subtitleChanges", COALESCE(m."durationMs", 0) FROM "PlaybackHistory" p JOIN "Media" m ON m."id" = p."mediaId" WHERE p."serverId" = ? AND p."userId" = ? AND p."mediaId" = ? AND p."eventSource" <> 'download' AND COALESCE(p."sourceEventId",'') NOT LIKE 'import:%' ORDER BY p."startedAt" ASC"#,
     );
 
     let parse_row = |id: String,
@@ -314,121 +316,60 @@ async fn merge_cluster(db: &Database, cluster: &[PlayItem]) -> bool {
     let sql = MergeSql {
         tel: db.bind(r#"UPDATE "TelemetryEvent" SET "playbackId" = ? WHERE "playbackId" = ?"#),
         stream: db.bind(r#"UPDATE "ActiveStream" SET "playbackId" = ? WHERE "playbackId" = ?"#),
+        reached: db.bind(
+            r#"UPDATE "PlaybackHistory" SET "maxPositionMs" = (SELECT MAX(p."maxPositionMs") FROM "PlaybackHistory" p WHERE p."id" IN (?, ?)) WHERE "id" = ?"#,
+        ),
         delete_dup: db.bind(r#"DELETE FROM "PlaybackHistory" WHERE "id" = ?"#),
         update_leader: db.bind(
             r#"UPDATE "PlaybackHistory" SET "durationWatched" = ?, "endedAt" = ?, "pauseCount" = ?, "seekCount" = ?, "rewatchCount" = ?, "speedChangeCount" = ?, "audioChanges" = ?, "subtitleChanges" = ? WHERE "id" = ?"#,
         ),
     };
 
-    match db {
-        Database::Sqlite(pool) => {
-            apply_merge_sqlite(pool, &sql, &leader.id, duplicates, &summary).await
-        }
-        Database::Postgres(pool) => {
-            apply_merge_postgres(pool, &sql, &leader.id, duplicates, &summary).await
-        }
-    }
+    apply_merge(db, &sql, &leader.id, duplicates, &summary)
+        .await
+        .is_ok()
 }
 
-async fn apply_merge_sqlite(
-    pool: &sqlx::SqlitePool,
-    sql: &MergeSql,
+async fn apply_merge(
+    db: &Database,
+    sql: &MergeSql<'_>,
     leader_id: &str,
     duplicates: &[PlayItem],
     summary: &MergedClusterSummary,
-) -> bool {
-    let Ok(mut tx) = pool.begin().await else {
-        return false;
-    };
-    for dup in duplicates {
-        if sqlx::query(sqlx::AssertSqlSafe(&*sql.tel))
-            .bind(leader_id)
-            .bind(&dup.id)
-            .execute(&mut *tx)
-            .await
-            .is_err()
-            || sqlx::query(sqlx::AssertSqlSafe(&*sql.stream))
+) -> Result<(), sqlx::Error> {
+    on_pool!(db, pool => {
+        let mut tx = pool.begin().await?;
+        for dup in duplicates {
+            for query in [&sql.tel, &sql.stream] {
+                sqlx::query(sqlx::AssertSqlSafe(&**query))
+                    .bind(leader_id)
+                    .bind(&dup.id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            sqlx::query(sqlx::AssertSqlSafe(&*sql.reached))
                 .bind(leader_id)
                 .bind(&dup.id)
-                .execute(&mut *tx)
-                .await
-                .is_err()
-            || sqlx::query(sqlx::AssertSqlSafe(&*sql.delete_dup))
-                .bind(&dup.id)
-                .execute(&mut *tx)
-                .await
-                .is_err()
-        {
-            return false;
-        }
-    }
-    if sqlx::query(sqlx::AssertSqlSafe(&*sql.update_leader))
-        .bind(summary.total_duration)
-        .bind(summary.final_ended.map(format_utc))
-        .bind(summary.total_pauses)
-        .bind(summary.total_seeks)
-        .bind(summary.total_rewatches)
-        .bind(summary.total_speed_changes)
-        .bind(summary.total_audio_changes)
-        .bind(summary.total_sub_changes)
-        .bind(leader_id)
-        .execute(&mut *tx)
-        .await
-        .is_err()
-    {
-        return false;
-    }
-    tx.commit().await.is_ok()
-}
-
-async fn apply_merge_postgres(
-    pool: &sqlx::PgPool,
-    sql: &MergeSql,
-    leader_id: &str,
-    duplicates: &[PlayItem],
-    summary: &MergedClusterSummary,
-) -> bool {
-    let Ok(mut tx) = pool.begin().await else {
-        return false;
-    };
-    for dup in duplicates {
-        if sqlx::query(sqlx::AssertSqlSafe(&*sql.tel))
-            .bind(leader_id)
-            .bind(&dup.id)
-            .execute(&mut *tx)
-            .await
-            .is_err()
-            || sqlx::query(sqlx::AssertSqlSafe(&*sql.stream))
                 .bind(leader_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(sqlx::AssertSqlSafe(&*sql.delete_dup))
                 .bind(&dup.id)
                 .execute(&mut *tx)
-                .await
-                .is_err()
-            || sqlx::query(sqlx::AssertSqlSafe(&*sql.delete_dup))
-                .bind(&dup.id)
-                .execute(&mut *tx)
-                .await
-                .is_err()
-        {
-            return false;
+                .await?;
         }
-    }
-    let dur_i32 = i32::try_from(summary.total_duration).unwrap_or(i32::MAX);
-    if sqlx::query(sqlx::AssertSqlSafe(&*sql.update_leader))
-        .bind(dur_i32)
-        .bind(summary.final_ended)
-        .bind(summary.total_pauses)
-        .bind(summary.total_seeks)
-        .bind(summary.total_rewatches)
-        .bind(summary.total_speed_changes)
-        .bind(summary.total_audio_changes)
-        .bind(summary.total_sub_changes)
-        .bind(leader_id)
-        .execute(&mut *tx)
-        .await
-        .is_err()
-    {
-        return false;
-    }
-    tx.commit().await.is_ok()
+        sqlx::query(sqlx::AssertSqlSafe(&*sql.update_leader))
+            .bind(i32::try_from(summary.total_duration).unwrap_or(i32::MAX))
+            .bind(summary.final_ended.map(Timestamp))
+            .bind(summary.total_pauses)
+            .bind(summary.total_seeks)
+            .bind(summary.total_rewatches)
+            .bind(summary.total_speed_changes)
+            .bind(summary.total_audio_changes)
+            .bind(summary.total_sub_changes)
+            .bind(leader_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await
+    })
 }

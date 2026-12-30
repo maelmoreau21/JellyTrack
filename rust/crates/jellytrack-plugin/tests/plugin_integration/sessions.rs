@@ -139,3 +139,40 @@ async fn new_address_alerts_are_scoped_to_the_user_and_the_server() {
         assert_eq!(transport.embeds().await.len(), total, "{payload}");
     }
 }
+
+#[tokio::test]
+async fn time_spent_paused_is_not_watched() {
+    // The clock only stands in for a client that gives no position and is not paused.
+    for (position, paused, watched) in [(POSITION, true, 10), (0, true, 10), (0, false, 40)] {
+        let (db, handler, _, _) = test_env().await;
+        let start = base_event("PlaybackStart");
+        let mut progress = base_event("PlaybackProgress");
+        progress["positionTicks"] = json!(POSITION);
+        progress["isPaused"] = json!(paused);
+        for payload in [&start, &progress] {
+            assert_eq!(send(&handler, TEST_KEY, payload).await.status, 200);
+        }
+        if paused {
+            let mut pause = base_event("PlaybackStateChanged");
+            pause["changeType"] = json!("pause");
+            assert_eq!(send(&handler, TEST_KEY, &pause).await.status, 200);
+        }
+        execute(&db, r#"UPDATE "PlaybackHistory" SET "durationWatched"=10"#).await;
+        let last = jellytrack_db::format_utc(chrono::Utc::now() - chrono::Duration::seconds(30));
+        sqlx::query(r#"UPDATE "ActiveStream" SET "lastPingAt"=?"#)
+            .bind(last)
+            .execute(db.as_sqlite().unwrap())
+            .await
+            .unwrap();
+        let mut stop = base_event("PlaybackStop");
+        stop["positionTicks"] = json!(position);
+        assert_eq!(send(&handler, TEST_KEY, &stop).await.status, 200);
+        let stored = query_i64(&db, r#"SELECT "durationWatched" FROM "PlaybackHistory""#).await;
+        assert!(
+            (watched..=watched + 1).contains(&stored),
+            "{position} {paused}: {stored}"
+        );
+        let reached = query_i64(&db, r#"SELECT "maxPositionMs" FROM "PlaybackHistory""#).await;
+        assert_eq!(reached, 60_000);
+    }
+}

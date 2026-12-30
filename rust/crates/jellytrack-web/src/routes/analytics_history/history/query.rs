@@ -5,14 +5,14 @@ use std::fmt::Write as _;
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{NaiveDate, Utc};
 use jellytrack_auth::{Principal, resolve_account};
 use jellytrack_core::config::DatabaseDriver;
 use jellytrack_db::Database;
 use jellytrack_db::media::library_name_sql;
 use jellytrack_stats::{
-    SqlParam, completion_filter_clause, configured_timezone, local_hour_expr, local_midnight,
-    zapping_clause,
+    SqlParam, completion_filter_clause, configured_timezone, load_completion_rules,
+    local_hour_expr, local_midnight, period_start, zapping_clause,
 };
 
 use crate::filters::get_server_scope;
@@ -76,6 +76,18 @@ pub(super) async fn build_history_query(
 
     let needs_user_join_for_count = append_text_filters(query, &mut clauses, &mut params);
     append_media_and_playback_filters(driver, headers, query, &mut clauses, &mut params)?;
+    if let Some(completion) = query.get("completion").filter(|s| !s.is_empty()) {
+        let rules = load_completion_rules(&state.db).await.map_err(|_| {
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Impossible de charger l’historique.",
+            )
+        })?;
+        let hide_zapped = query.get("hideZapped").map(String::as_str) != Some("false");
+        let clause = completion_filter_clause("p", "m", completion, &rules, hide_zapped)
+            .map_err(|_| json_error(StatusCode::BAD_REQUEST, "Complétion invalide."))?;
+        clauses.push(clause);
+    }
 
     let sort_key = query.get("sort").map_or("", String::as_str);
     let mut order_clause = match sort_key {
@@ -100,7 +112,7 @@ pub(super) async fn build_history_query(
     })
 }
 
-/// Appends the rolling `days` window and the explicit date bounds.
+/// Appends the window of the last `days`, the same as on the dashboard, and the explicit date bounds.
 fn append_period_filters(
     query: &HashMap<String, String>,
     export: bool,
@@ -111,7 +123,12 @@ fn append_period_filters(
     let days_param = query.get("days").map(String::as_str);
     if days_param != Some("all") && (!export || query.contains_key("days")) {
         clauses.push(r#"p."startedAt" >= ?"#.to_owned());
-        params.push(SqlParam::Timestamp(Utc::now() - Duration::days(days)));
+        let now = Utc::now().with_timezone(&configured_timezone());
+        let start = i32::try_from(days)
+            .ok()
+            .and_then(|days| period_start(days, now))
+            .ok_or_else(|| json_error(StatusCode::BAD_REQUEST, "Période invalide."))?;
+        params.push(SqlParam::Timestamp(start.to_utc()));
     }
 
     for (key, op, end_inclusive) in [("dateFrom", ">=", false), ("dateTo", "<", true)] {
@@ -265,13 +282,6 @@ fn append_media_and_playback_filters(
                 }
             }
         }
-    }
-
-    if let Some(completion) = query.get("completion").filter(|s| !s.is_empty()) {
-        let hide_zapped = query.get("hideZapped").map(String::as_str) != Some("false");
-        let clause = completion_filter_clause("p", "m", completion, "", hide_zapped)
-            .map_err(|_| json_error(StatusCode::BAD_REQUEST, "Complétion invalide."))?;
-        clauses.push(clause);
     }
 
     if let Some(resolution) = query.get("resolution").filter(|s| !s.is_empty()) {

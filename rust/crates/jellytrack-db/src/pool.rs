@@ -105,3 +105,15 @@ impl Database {
         }
     }
 }
+
+/// Runs the same block on whichever pool the database holds. SQL goes through
+/// [`Database::bind`] and dates through [`crate::Timestamp`]: a query is written once.
+#[macro_export]
+macro_rules! on_pool {
+    ($db:expr, $pool:ident => $body:expr) => {
+        match $db {
+            $crate::Database::Sqlite($pool) => $body,
+            $crate::Database::Postgres($pool) => $body,
+        }
+    };
+}

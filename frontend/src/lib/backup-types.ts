@@ -21,7 +21,7 @@ export interface HistoryImportReport {
 }
 export interface BackupContext {
   api: {
-    getJSON(url: string): Promise<{ backups?: BackupEntry[]; servers?: { id: string; name: string }[] }>;
+    getJSON(url: string): Promise<{ backups?: BackupEntry[]; servers?: { id: string; name: string }[]; imported?: number }>;
     request(url: string, options: ApiRequestOptions): Promise<Response>;
   };
   i18n: { t(key: string, values?: Record<string, unknown>): string; locale?: string };

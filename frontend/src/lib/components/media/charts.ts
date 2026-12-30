@@ -1,11 +1,12 @@
 // Charts with settings of their own, registered with the shared helper so that it can destroy them.
 import type { App } from '../../runtime/app';
+import { series } from '../../runtime/palette';
 
 export type ChartHelper = App['ChartHelper'];
 
 /** The part of a Chart.js instance these pages change after drawing. */
 export interface ChartInstance {
-  data: { datasets: { backgroundColor?: string[] }[] };
+  data: { datasets: { backgroundColor?: string }[] };
   options: any;
   update(mode?: string): void;
 }
@@ -23,14 +24,6 @@ export function createChart(charts: ChartHelper, id: string, config: object): Ch
   return chart;
 }
 
-const darkPalette = ['#22D3EE', '#A78BFA', '#F472B6', '#34D399', '#60A5FA', '#FBBF24', '#FB7185', '#38BDF8'];
-const lightPalette = ['#0891B2', '#7C3AED', '#DB2777', '#059669', '#2563EB', '#D97706', '#E11D48', '#0284C7'];
-
-function barColors(count: number) {
-  const palette = document.documentElement.classList.contains('dark') ? darkPalette : lightPalette;
-  return Array.from({ length: count }, (_, index) => palette[index % 8]!);
-}
-
 export function genreChartConfig(charts: ChartHelper, rows: { name: string; count?: number | null }[], label: string, onselect: (genre: string) => void) {
   const theme = charts.getThemeColors();
   const font = { size: 10 };
@@ -41,7 +34,7 @@ export function genreChartConfig(charts: ChartHelper, rows: { name: string; coun
       datasets: [{
         label,
         data: rows.map(row => Number(row.count || 0)),
-        backgroundColor: barColors(rows.length),
+        backgroundColor: series(0),
         barThickness: 20,
         borderRadius: { topRight: 4, bottomRight: 4 },
         borderSkipped: 'start',
@@ -85,10 +78,10 @@ export function genreChartConfig(charts: ChartHelper, rows: { name: string; coun
 }
 
 /** Repaints the genre chart in the colours of the current theme. */
-export function recolorGenreChart(charts: ChartHelper, chart: ChartInstance, count: number) {
+export function recolorGenreChart(charts: ChartHelper, chart: ChartInstance) {
   const theme = charts.getThemeColors();
   const { scales, plugins } = chart.options;
-  chart.data.datasets[0]!.backgroundColor = barColors(count);
+  chart.data.datasets[0]!.backgroundColor = series(0);
   scales.x.ticks.color = theme.text;
   scales.y.ticks.color = theme.text;
   scales.x.grid.color = theme.grid;
