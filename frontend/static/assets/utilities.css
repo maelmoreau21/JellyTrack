@@ -1,0 +1,167 @@
+/* Utility classes replacing inline style attributes, which the Content Security
+   Policy forbids. ":not(#_)" raises their priority above component rules, as an
+   inline style had, while element.style set by a script still wins. */
+.u-bg-nested:not(#_) { background: var(--surface-nested); }
+.u-bg-rgba-148-163-184-0_1:not(#_) { background: rgba(148, 163, 184, 0.1); }
+.u-bg-rgba-148-163-184-0_15:not(#_) { background: rgba(148, 163, 184, 0.15); }
+.u-bg-rgba-168-85-247-0_1:not(#_) { background: rgba(168, 85, 247, 0.1); }
+.u-bg-rgba-239-68-68-0_1:not(#_) { background: rgba(239, 68, 68, 0.1); }
+.u-bg-rgba-239-68-68-0_15:not(#_) { background: rgba(239, 68, 68, 0.15); }
+.u-bg-rgba-244-63-94-0_1:not(#_) { background: rgba(244, 63, 94, 0.1); }
+.u-bg-rgba-59-130-246-0_1:not(#_) { background: rgba(59, 130, 246, 0.1); }
+.u-bg-rgba-99-102-241-0_15:not(#_) { background: rgba(99, 102, 241, 0.15); }
+.u-bg-track:not(#_) { background: var(--surface-nested, rgba(148, 163, 184, 0.2)); }
+.u-border-1px-solid-rgba-239-68-68-0_3:not(#_) { border: 1px solid rgba(239, 68, 68, 0.3); }
+.u-block:not(#_) { display: block; }
+.u-contents:not(#_) { display: contents; }
+.u-flex:not(#_) { display: flex; }
+.u-grid:not(#_) { display: grid; }
+.u-inline-block:not(#_) { display: inline-block; }
+.u-inline-flex:not(#_) { display: inline-flex; }
+.u-flex-1:not(#_) { flex: 1; }
+.u-m-0:not(#_) { margin: 0; }
+.u-m-0_3-0-0:not(#_) { margin: 0.3rem 0 0; }
+.u-m-1-0:not(#_) { margin: 1rem 0; }
+.u-m-2-auto:not(#_) { margin: 2rem auto; }
+.u-overflow-hidden:not(#_) { overflow: hidden; }
+.u-p-0-1_25-0_5:not(#_) { padding: 0 1.25rem 0.5rem; }
+.u-p-0_15-0_45:not(#_) { padding: 0.15rem 0.45rem; }
+.u-p-0_2-0_6:not(#_) { padding: 0.2rem 0.6rem; }
+.u-p-0_5:not(#_) { padding: 0.5rem; }
+.u-p-0_5-0:not(#_) { padding: 0.5rem 0; }
+.u-p-0_5-0_75-0_75:not(#_) { padding: 0.5rem 0.75rem 0.75rem; }
+.u-p-0_5-1-1:not(#_) { padding: 0.5rem 1rem 1rem; }
+.u-p-0_6-0_75:not(#_) { padding: 0.6rem 0.75rem; }
+.u-p-0_65-0_85:not(#_) { padding: 0.65rem 0.85rem; }
+.u-p-0_75-1-1:not(#_) { padding: 0.75rem 1rem 1rem; }
+.u-p-1:not(#_) { padding: 1rem; }
+.u-p-1_25:not(#_) { padding: 1.25rem; }
+.u-p-1_5:not(#_) { padding: 1.5rem; }
+.u-items-center:not(#_) { align-items: center; }
+.u-round-0_5:not(#_) { border-radius: 0.5rem; }
+.u-round-2px:not(#_) { border-radius: 2px; }
+.u-round-999px:not(#_) { border-radius: 999px; }
+.u-round-radius-sm:not(#_) { border-radius: var(--radius-sm); }
+.u-c-10b981:not(#_) { color: #10b981; }
+.u-c-22d3ee:not(#_) { color: #22d3ee; }
+.u-c-3b82f6:not(#_) { color: #3b82f6; }
+.u-c-6366f1:not(#_) { color: #6366f1; }
+.u-c-a855f7:not(#_) { color: #a855f7; }
+.u-c-ef4444:not(#_) { color: #ef4444; }
+.u-c-f43f5e:not(#_) { color: #f43f5e; }
+.u-c-f59e0b:not(#_) { color: #f59e0b; }
+.u-c-f87171:not(#_) { color: #f87171; }
+.u-c-foreground:not(#_) { color: var(--foreground); }
+.u-c-inherit:not(#_) { color: inherit; }
+.u-muted:not(#_) { color: var(--muted-foreground); }
+.u-col:not(#_) { flex-direction: column; }
+.u-row:not(#_) { flex-direction: row; }
+.u-shrink-0:not(#_) { flex-shrink: 0; }
+.u-wrap-wrap:not(#_) { flex-wrap: wrap; }
+.u-font-monospace:not(#_) { font-family: monospace; }
+.u-fs-0_65:not(#_) { font-size: 0.65rem; }
+.u-fs-0_68:not(#_) { font-size: 0.68rem; }
+.u-fs-0_7:not(#_) { font-size: 0.7rem; }
+.u-fs-0_72:not(#_) { font-size: 0.72rem; }
+.u-fs-0_74:not(#_) { font-size: 0.74rem; }
+.u-fs-0_75:not(#_) { font-size: 0.75rem; }
+.u-fs-0_8:not(#_) { font-size: 0.8rem; }
+.u-fs-0_82:not(#_) { font-size: 0.82rem; }
+.u-fs-0_84:not(#_) { font-size: 0.84rem; }
+.u-fs-0_85:not(#_) { font-size: 0.85rem; }
+.u-fs-0_95:not(#_) { font-size: 0.95rem; }
+.u-fs-1_35:not(#_) { font-size: 1.35rem; }
+.u-fs-1_4:not(#_) { font-size: 1.4rem; }
+.u-fs-1_6:not(#_) { font-size: 1.6rem; }
+.u-fw-400:not(#_) { font-weight: 400; }
+.u-fw-600:not(#_) { font-weight: 600; }
+.u-fw-700:not(#_) { font-weight: 700; }
+.u-fw-800:not(#_) { font-weight: 800; }
+.u-gap-0_3:not(#_) { gap: 0.3rem; }
+.u-gap-0_4:not(#_) { gap: 0.4rem; }
+.u-gap-0_5:not(#_) { gap: 0.5rem; }
+.u-gap-0_6:not(#_) { gap: 0.6rem; }
+.u-gap-0_75:not(#_) { gap: 0.75rem; }
+.u-gap-0_9:not(#_) { gap: 0.9rem; }
+.u-gap-1:not(#_) { gap: 1rem; }
+.u-gap-1_25:not(#_) { gap: 1.25rem; }
+.u-gap-1_5:not(#_) { gap: 1.5rem; }
+.u-col-span-1:not(#_) { grid-column: span 1; }
+.u-cols-2:not(#_) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.u-cols-fit-280:not(#_) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.u-cols-fit-300:not(#_) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.u-cols-fit-320:not(#_) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.u-h-100pct:not(#_) { height: 100%; }
+.u-h-12px:not(#_) { height: 12px; }
+.u-h-140px:not(#_) { height: 140px; }
+.u-h-14px:not(#_) { height: 14px; }
+.u-h-18px:not(#_) { height: 18px; }
+.u-h-250px:not(#_) { height: 250px; }
+.u-h-260px:not(#_) { height: 260px; }
+.u-h-280px:not(#_) { height: 280px; }
+.u-h-28px:not(#_) { height: 28px; }
+.u-h-300px:not(#_) { height: 300px; }
+.u-h-320px:not(#_) { height: 320px; }
+.u-h-350px:not(#_) { height: 350px; }
+.u-h-400px:not(#_) { height: 400px; }
+.u-h-500px:not(#_) { height: 500px; }
+.u-h-56px:not(#_) { height: 56px; }
+.u-h-6px:not(#_) { height: 6px; }
+.u-h-8px:not(#_) { height: 8px; }
+.u-justify-center:not(#_) { justify-content: center; }
+.u-justify-space-between:not(#_) { justify-content: space-between; }
+.u-mb-0_25:not(#_) { margin-bottom: 0.25rem; }
+.u-mb-0_3:not(#_) { margin-bottom: 0.3rem; }
+.u-mb-0_35:not(#_) { margin-bottom: 0.35rem; }
+.u-mb-0_4:not(#_) { margin-bottom: 0.4rem; }
+.u-mb-0_5:not(#_) { margin-bottom: 0.5rem; }
+.u-mb-0_75:not(#_) { margin-bottom: 0.75rem; }
+.u-mb-1:not(#_) { margin-bottom: 1rem; }
+.u-mb-1_25:not(#_) { margin-bottom: 1.25rem; }
+.u-mb-1_5:not(#_) { margin-bottom: 1.5rem; }
+.u-ml-0_25:not(#_) { margin-left: 0.25rem; }
+.u-ml-0_5:not(#_) { margin-left: 0.5rem; }
+.u-ml-auto:not(#_) { margin-left: auto; }
+.u-mt-0_1:not(#_) { margin-top: 0.1rem; }
+.u-mt-0_15:not(#_) { margin-top: 0.15rem; }
+.u-mt-0_3:not(#_) { margin-top: 0.3rem; }
+.u-mt-0_6:not(#_) { margin-top: 0.6rem; }
+.u-mt-1_5:not(#_) { margin-top: 1.5rem; }
+.u-maxh-360px:not(#_) { max-height: 360px; }
+.u-maxw-680px:not(#_) { max-width: 680px; }
+.u-minh-2px:not(#_) { min-height: 2px; }
+.u-minw-0:not(#_) { min-width: 0; }
+.u-minw-60px:not(#_) { min-width: 60px; }
+.u-opacity-0_2:not(#_) { opacity: 0.2; }
+.u-opacity-0_8:not(#_) { opacity: 0.8; }
+.u-break-anywhere:not(#_) { overflow-wrap: anywhere; }
+.u-overflow-x-auto:not(#_) { overflow-x: auto; }
+.u-overflow-y-auto:not(#_) { overflow-y: auto; }
+.u-pb-0_5:not(#_) { padding-bottom: 0.5rem; }
+.u-pb-3px:not(#_) { padding-bottom: 3px; }
+.u-pl-1_5:not(#_) { padding-left: 1.5rem; }
+.u-pr-6px:not(#_) { padding-right: 6px; }
+.u-pt-0_5:not(#_) { padding-top: 0.5rem; }
+.u-absolute:not(#_) { position: absolute; }
+.u-relative:not(#_) { position: relative; }
+.u-resize-none:not(#_) { resize: none; }
+.u-right-8px:not(#_) { right: 8px; }
+.u-text-center:not(#_) { text-align: center; }
+.u-text-left:not(#_) { text-align: left; }
+.u-text-right:not(#_) { text-align: right; }
+.u-decoration-none:not(#_) { text-decoration: none; }
+.u-ellipsis:not(#_) { text-overflow: ellipsis; }
+.u-top-1px:not(#_) { top: 1px; }
+.u-animate-width:not(#_) { transition: width 0.4s ease; }
+.u-nowrap:not(#_) { white-space: nowrap; }
+.u-w-100pct:not(#_) { width: 100%; }
+.u-w-12px:not(#_) { width: 12px; }
+.u-w-14px:not(#_) { width: 14px; }
+.u-w-16px:not(#_) { width: 16px; }
+.u-w-18px:not(#_) { width: 18px; }
+.u-w-20px:not(#_) { width: 20px; }
+.u-w-28px:not(#_) { width: 28px; }
+.u-w-35px:not(#_) { width: 35px; }
+.u-w-40px:not(#_) { width: 40px; }
+.u-w-45px:not(#_) { width: 45px; }
+.u-w-70px:not(#_) { width: 70px; }

@@ -1,8 +1,5 @@
 //! Admin health dashboard, plugin health diagnostics/probe, and multi-server
 //! comparison endpoints.
-//!
-//! Mirrors Go's `adminHealth`, `healthSummary`, `recoveredSecurityAlerts`,
-//! `adminPluginHealth`, `pluginSummary`, and `recoveredServerCompare`.
 
 mod alerts;
 mod compare;
@@ -17,8 +14,9 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{SecondsFormat, Utc};
 use jellytrack_auth::Principal;
+use jellytrack_backup::{get_backup_directory, list_auto_backups};
 use jellytrack_core::config::DatabaseDriver;
-use jellytrack_db::{Database, list_text};
+use jellytrack_db::{Database, list_text, parse_time};
 use jellytrack_plugin::PluginRequest;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -130,12 +128,13 @@ async fn health_summary(db: &Database) -> Result<Map<String, Value>, String> {
         "unreachable"
     };
     let (mon_raw, sync_raw, backup_raw) = state_row.unwrap_or((None, None, None));
-    let monitor_state = parse_json_or(
+    let monitor_state = stored_state(
         mon_raw.as_deref(),
         json!({ "status": "idle", "lastPollAt": null }),
     );
-    let sync_state = parse_json_or(sync_raw.as_deref(), json!({ "status": "ok" }));
-    let backup_state = parse_json_or(backup_raw.as_deref(), json!({ "status": "ok" }));
+    let sync_state = stored_state(sync_raw.as_deref(), json!({ "status": "ok" }));
+    let mut backup_state = stored_state(backup_raw.as_deref(), json!({ "status": "ok" }));
+    count_manual_backups(&mut backup_state);
     let connections = connections_res.map_err(|e| e.to_string())?;
 
     let mut out = Map::new();
@@ -229,10 +228,30 @@ async fn query_scalar_i64(db: &Database, sql: &str) -> i64 {
     }
 }
 
-fn parse_json_or(raw: Option<&str>, fallback: Value) -> Value {
-    raw.filter(|s| !s.is_empty())
-        .and_then(|s| serde_json::from_str::<Value>(s).ok())
-        .unwrap_or(fallback)
+/// The stored state only knows the automatic backups: a more recent file made by hand is
+/// the last backup too.
+fn count_manual_backups(state: &mut Value) {
+    let newest = get_backup_directory()
+        .and_then(|directory| list_auto_backups(&directory))
+        .ok()
+        .and_then(|backups| backups.into_iter().next());
+    let time = |text: &str| parse_time(text).ok();
+    if let Some(backup) = newest
+        && time(&backup.date) > state["lastSuccessAt"].as_str().and_then(time)
+    {
+        state["lastSuccessAt"] = json!(backup.date);
+        state["lastFileName"] = json!(backup.name);
+    }
+}
+
+/// Lays a stored state over its defaults: a job that never ran is stored as `{}`.
+fn stored_state(raw: Option<&str>, mut state: Value) -> Value {
+    if let Some(fields) = state.as_object_mut()
+        && let Some(stored) = raw.and_then(|text| serde_json::from_str::<Map<_, _>>(text).ok())
+    {
+        fields.extend(stored);
+    }
+    state
 }
 
 /// `POST /api/admin/plugin/health` — runs `test_connection` or `force_heartbeat`
@@ -257,7 +276,7 @@ pub async fn post_plugin_health(
         return json_error(StatusCode::BAD_REQUEST, "Action non supportée.");
     }
 
-    let req = if parsed.action == "force_heartbeat" {
+    let mut req = if parsed.action == "force_heartbeat" {
         match build_force_heartbeat_request(&state.db, parsed.api_key.trim()).await {
             Ok(req) => req,
             Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
@@ -269,6 +288,11 @@ pub async fn post_plugin_health(
             ..PluginRequest::default()
         }
     };
+
+    // A refused key is audited and rate limited under the administrator's address.
+    req.remote_addr = principal
+        .as_ref()
+        .map_or_default(|Extension(p)| p.client_ip.clone());
 
     let started = Instant::now();
     let plugin_resp = state.plugin.handle_request(req).await;

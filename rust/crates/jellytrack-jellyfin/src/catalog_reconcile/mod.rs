@@ -1,6 +1,5 @@
 //! Full-sync catalog replacement reconciliation and availability tracking.
 //!
-//! Mirrors Go's `internal/jellyfin/catalog_reconcile.go`:
 //! - Matches replaced Jellyfin `Movie`/`Series` IDs strictly within a single server
 //!   by unambiguous external provider IDs (`tmdb`, `imdb`, `tvdb`), never by title.
 //! - Protects active streams, ambiguous matches, multi-version items, and other servers.

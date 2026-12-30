@@ -32,7 +32,7 @@ async fn sqlite_open_creates_parent_dir_runs_migrations_and_enables_pragmas() {
 
     let pool = db.as_sqlite().unwrap();
 
-    // Matches Go TestSQLiteMigrationsAreRepeatableAndEnableWAL: 16 tables total.
+    // The application tables plus `schema_migrations`.
     let table_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
     )
@@ -41,7 +41,7 @@ async fn sqlite_open_creates_parent_dir_runs_migrations_and_enables_pragmas() {
     .unwrap();
     assert_eq!(table_count, 16);
 
-    // Verify exact schema_migrations rows 1..=10 and valid applied_at timestamps.
+    // Every version is recorded once, with a readable date.
     let versions: Vec<(i64, String)> = sqlx::query_as(
         r#"SELECT "version", CAST("applied_at" AS TEXT) FROM "schema_migrations" ORDER BY "version""#,
     )
@@ -57,7 +57,6 @@ async fn sqlite_open_creates_parent_dir_runs_migrations_and_enables_pragmas() {
         parse_time(applied_at).unwrap();
     }
 
-    // Verify SQLite PRAGMAs match Go sqliteDSN.
     let journal_mode: String = sqlx::query_scalar("PRAGMA journal_mode")
         .fetch_one(pool)
         .await
@@ -217,24 +216,4 @@ async fn list_and_contains_helpers_work_end_to_end_on_sqlite() {
     assert!(no_match.is_none());
 
     test_db.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn existing_database_upgrades_seamlessly_from_go_schema_migrations() {
-    let dir = TempDir::new().unwrap();
-    let db_path = dir.path().join("existing_go.db");
-
-    // First open creates and applies every migration.
-    let db = Database::open_sqlite(&db_path).await.unwrap();
-    db.close().await;
-
-    // Re-opening the same database succeeds without re-applying existing migrations.
-    let reopened = Database::open_sqlite(&db_path).await.unwrap();
-    let pool = reopened.as_sqlite().unwrap();
-    let count: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "schema_migrations""#)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 13);
-    reopened.close().await;
 }

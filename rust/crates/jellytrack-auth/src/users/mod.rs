@@ -1,7 +1,5 @@
 //! User directory helpers, duplicate detection, transactional account merging,
 //! and unambiguous user deletion.
-//!
-//! Mirrors Go's `internal/users/users.go` with full SQLite and PostgreSQL parity.
 
 mod merge;
 
@@ -142,8 +140,6 @@ pub async fn list_users(
 }
 
 /// Detects duplicate same-username accounts within the same server.
-///
-/// Mirrors Go's `users.DetectDuplicates`.
 pub async fn detect_duplicates(db: &Database) -> Result<Vec<DuplicateGroup>, UserError> {
     let query = r#"
 		SELECT u."id", u."serverId", u."jellyfinUserId", u."username", u."isActive", s."name" AS "serverName"
@@ -196,8 +192,6 @@ pub async fn detect_duplicates(db: &Database) -> Result<Vec<DuplicateGroup>, Use
 /// Accepts either internal `"User"."id"` (exact match takes precedence) or an
 /// unambiguous `"User"."jellyfinUserId"`. If the Jellyfin user ID exists on
 /// multiple servers, returns [`UserError::Ambiguous`].
-///
-/// Mirrors Go's `users.DeleteUser`.
 pub async fn delete_user(db: &Database, user_id: &str) -> Result<(), UserError> {
     let find_sql = db.bind(r#"SELECT "id" FROM "User" WHERE "id"=? OR "jellyfinUserId"=?"#);
     let rows: Vec<String> = match db {

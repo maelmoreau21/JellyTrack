@@ -1,7 +1,7 @@
 //! Host hardware metrics (`GET /api/hardware`).
 //!
-//! Mirrors Go's `internal/api/hardware.go`: reports measured values only
-//! (`null` when the host OS does not expose `/proc` or `/sys` counters).
+//! Reports measured values only: `null` when the host OS does not expose `/proc` or
+//! `/sys` counters.
 
 use std::collections::HashMap;
 use std::path::Path;

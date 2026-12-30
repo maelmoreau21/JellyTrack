@@ -2,7 +2,7 @@
 //!
 //! Embeds the canonical migration scripts directly from the repository root
 //! (`migrations/sqlite` and `migrations/postgres`) and records applied versions
-//! in the exact `"schema_migrations"` table used by the Go binary so existing
+//! in the same `"schema_migrations"` table as every earlier version, so existing
 //! databases open and upgrade seamlessly.
 
 use std::collections::HashSet;
@@ -310,7 +310,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn split_sql_statements_matches_go_parity() {
+    fn split_sql_statements_ignores_comments_and_literals() {
         let statements = split_sql_statements("-- comment;\nSELECT ';'; /* ; */ SELECT 2;");
         assert_eq!(
             statements,

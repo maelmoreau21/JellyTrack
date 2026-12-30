@@ -19,7 +19,6 @@ pub(super) struct PlaybackRawRow {
     pub(super) username: String,
     pub(super) jellyfin_user_id: String,
     pub(super) media_type: String,
-    pub(super) parent_id: String,
 }
 
 #[derive(Default)]
@@ -48,7 +47,6 @@ pub(super) struct AggregatedPlayback {
     pub(super) day_of_week_map: [i64; 7],
     pub(super) platform_map: HashMap<String, i64>,
     pub(super) client_cat_map: HashMap<&'static str, i64>,
-    pub(super) monthly_watch_map: HashMap<(i32, u32), f64>,
     pub(super) user_duration_map: HashMap<String, UserAgg>,
     pub(super) events: Vec<i64>,
 }
@@ -87,8 +85,10 @@ fn prepopulate_trend_buckets(
         trend_map.reserve(cap);
         trend_keys.reserve(cap);
         for d in 0..u64::try_from(days_count).unwrap_or(0) {
-            if let Some(day_time) = start.checked_add_days(Days::new(d)) {
-                let k = format!("{:02}/{:02}", day_time.day(), day_time.month());
+            // Calendar days: where the clocks change at midnight, one local midnight a
+            // year does not exist and adding days to `start` would skip that day.
+            if let Some(day) = start.date_naive().checked_add_days(Days::new(d)) {
+                let k = format!("{:02}/{:02}", day.day(), day.month());
                 if !trend_map.contains_key(&k) {
                     trend_map.insert(k.clone(), empty_trend_point(k.clone()));
                     trend_keys.push(k);
@@ -111,12 +111,10 @@ struct FamilyCounters {
     books_sec: i64,
 }
 
-fn record_media_family<'a>(
+fn record_media_family(
     counters: &mut FamilyCounters,
     tp: &mut DashboardTrendPoint,
-    series_tracker: &mut HashMap<String, HashSet<&'a str>>,
-    b_key: &str,
-    item: &'a PlaybackRawRow,
+    item: &PlaybackRawRow,
     h_hours: f64,
 ) {
     let m_type = item.media_type.to_ascii_lowercase();
@@ -130,22 +128,7 @@ fn record_media_family<'a>(
         counters.series_views += 1;
         counters.series_sec += item.duration_watched;
         tp.series_volume += h_hours;
-        let series_key = if item.parent_id.is_empty() {
-            "unknown"
-        } else {
-            item.parent_id.as_str()
-        };
-        let inserted = if let Some(set) = series_tracker.get_mut(b_key) {
-            set.insert(series_key)
-        } else {
-            let mut set = HashSet::new();
-            let ok = set.insert(series_key);
-            series_tracker.insert(b_key.to_owned(), set);
-            ok
-        };
-        if inserted {
-            tp.series_plays += 1;
-        }
+        tp.series_plays += 1;
     } else if m_type.contains("audio") || m_type.contains("track") {
         counters.music_views += 1;
         counters.music_sec += item.duration_watched;
@@ -188,8 +171,6 @@ pub(super) fn aggregate_playback_rows(
     let mut day_of_week_map = [0_i64; 7];
     let mut platform_map: HashMap<String, i64> = HashMap::new();
     let mut client_cat_map: HashMap<&'static str, i64> = HashMap::new();
-    let mut monthly_watch_map: HashMap<(i32, u32), f64> = HashMap::new();
-    let mut series_tracker: HashMap<String, HashSet<&str>> = HashMap::new();
     let mut user_duration_map: HashMap<String, UserAgg> = HashMap::new();
     let mut active_users: HashSet<&str> = HashSet::new();
     let mut events = Vec::with_capacity(rows.len() * 2);
@@ -219,17 +200,10 @@ pub(super) fn aggregate_playback_rows(
         let h_hours = item.duration_watched as f64 / 3600.0;
         let b_key = bucket_key(item.started_at, time_range, days_count);
         if let Some(tp) = trend_map.get_mut(&b_key) {
-            record_media_family(&mut family, tp, &mut series_tracker, &b_key, item, h_hours);
+            record_media_family(&mut family, tp, item, h_hours);
         } else {
             let mut tp = empty_trend_point(b_key.clone());
-            record_media_family(
-                &mut family,
-                &mut tp,
-                &mut series_tracker,
-                &b_key,
-                item,
-                h_hours,
-            );
+            record_media_family(&mut family, &mut tp, item, h_hours);
             trend_map.insert(b_key.clone(), tp);
             trend_keys.push(b_key);
         }
@@ -247,9 +221,6 @@ pub(super) fn aggregate_playback_rows(
         *client_cat_map
             .entry(categorize_client(&item.client_name))
             .or_insert(0) += 1;
-
-        let m_key = (item.started_at.year(), item.started_at.month0());
-        *monthly_watch_map.entry(m_key).or_insert(0.0) += h_hours;
 
         if !item.user_id.is_empty() {
             record_user_duration(&mut user_duration_map, item);
@@ -275,7 +246,6 @@ pub(super) fn aggregate_playback_rows(
         day_of_week_map,
         platform_map,
         client_cat_map,
-        monthly_watch_map,
         user_duration_map,
         events,
     }
@@ -329,4 +299,21 @@ pub(super) fn compute_concurrency_timeline(
     }
 
     (peak, server_load_map)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone as _;
+
+    use super::*;
+
+    #[test]
+    fn the_day_the_clocks_change_at_midnight_keeps_its_place() {
+        // Chile skips from 23:59 on 5 September 2026 to 01:00 on the 6th.
+        let start = chrono_tz::America::Santiago
+            .with_ymd_and_hms(2026, 9, 4, 0, 0, 0)
+            .single();
+        let (_, keys) = prepopulate_trend_buckets("7d", 4, start);
+        assert_eq!(keys, ["04/09", "05/09", "06/09", "07/09"]);
+    }
 }

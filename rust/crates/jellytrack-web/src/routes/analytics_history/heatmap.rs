@@ -1,6 +1,4 @@
 //! Heatmap cell drilldown & summary handler (`GET /api/heatmap-detail`).
-//!
-//! Mirrors Go's `internal/api/heatmap_handlers.go`.
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};

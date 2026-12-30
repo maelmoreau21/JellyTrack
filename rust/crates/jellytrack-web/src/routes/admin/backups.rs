@@ -1,19 +1,18 @@
 //! Backup export, import, encrypted full export, and auto-backup management routes.
-//!
-//! Mirrors Go's `internal/api/backup_handlers.go` and `internal/api/backup_encryption.go`.
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::State;
+use axum::extract::rejection::BytesRejection;
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use jellytrack_auth::Principal;
 use jellytrack_backup::{
-    BackupError, DEFAULT_MAX_BACKUP_IMPORT_BYTES, MAX_BACKUP_UPLOAD_BYTES, create_encrypted_backup,
-    create_zip_backup, get_backup_directory, list_auto_backups, resolve_auto_backup_file,
-    restore_backup_buffer, trigger_auto_backup,
+    BackupError, DEFAULT_MAX_BACKUP_IMPORT_BYTES, create_encrypted_backup, create_zip_backup,
+    get_backup_directory, list_auto_backups, resolve_auto_backup_file, restore_backup_buffer,
+    trigger_auto_backup,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -102,11 +101,15 @@ pub async fn backup_export_full(
 pub async fn backup_import(
     State(state): State<AppState>,
     principal: Option<Extension<Principal>>,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    if body.len() > MAX_BACKUP_UPLOAD_BYTES {
-        return json_error(StatusCode::PAYLOAD_TOO_LARGE, "Fichier trop volumineux.");
-    }
+    let body = match body {
+        Ok(body) => body,
+        Err(err) if err.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return json_error(StatusCode::PAYLOAD_TOO_LARGE, "Fichier trop volumineux.");
+        }
+        Err(_) => return json_error(StatusCode::BAD_REQUEST, "Envoi du fichier interrompu."),
+    };
 
     let result = restore_backup_buffer(&state.db, body, DEFAULT_MAX_BACKUP_IMPORT_BYTES).await;
 

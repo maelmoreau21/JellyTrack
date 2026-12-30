@@ -39,17 +39,34 @@ pub async fn link_account(
             tx.commit().await?;
         }
         Database::Postgres(pool) => {
-            let mut tx = pool.begin().await?;
-            sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
-                .execute(&mut *tx)
-                .await?;
-            link_account_postgres(&mut tx, db, &current.id, &hash, now, &now_str, &new_person)
-                .await?;
-            tx.commit().await?;
+            let linked: Result<(), AuthError> = async {
+                let mut tx = pool.begin().await?;
+                sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+                    .execute(&mut *tx)
+                    .await?;
+                link_account_postgres(&mut tx, db, &current.id, &hash, now, &now_str, &new_person)
+                    .await?;
+                Ok(tx.commit().await?)
+            }
+            .await;
+            linked.map_err(conflict_to_retry)?;
         }
     }
 
     Ok(())
+}
+
+/// PostgreSQL aborts one of two conflicting links (serialization failure or deadlock):
+/// nothing is broken, the person only has to try again.
+fn conflict_to_retry(err: AuthError) -> AuthError {
+    match err {
+        AuthError::Sqlx(sqlx::Error::Database(cause))
+            if matches!(cause.code().as_deref(), Some("40001" | "40P01")) =>
+        {
+            AuthError::LinkConflict("Réessayez l’association.".to_owned())
+        }
+        other => other,
+    }
 }
 
 fn validate_proof_window(

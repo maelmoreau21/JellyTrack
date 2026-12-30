@@ -1,9 +1,7 @@
 //! User listing, profile, active stream, wrapped, and personal server routes.
 //!
-//! Ports Go's `internal/api/user_handlers.go`, `users_profile.go`, and
-//! `personal_accounts.go`. Auth routes (`/api/auth/*`, `/api/me/accounts*`) are
-//! mounted directly in `jellytrack_web::build_router`, and Wrapped aggregation
-//! delegates to canonical `crate::routes::analytics_history::wrapped`.
+//! Auth routes (`/api/auth/*`, `/api/me/accounts*`) are mounted directly in
+//! `jellytrack_web::build_router`, and Wrapped aggregation delegates to `crate::routes::analytics_history::wrapped`.
 
 pub mod detail;
 pub mod list;

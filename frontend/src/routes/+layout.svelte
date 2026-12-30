@@ -15,8 +15,7 @@
 
   onMount(() => {
     installViewRenderers();
-    // SvelteKit owns the persistent shell and compiled page modules. Page
-    // controllers keep their historical link handling through Kit navigation.
+    // SvelteKit owns the persistent shell; application.js mounts the page components.
     void (async () => {
       await import('../lib/pages/navigation.js');
       const { startApplication } = await import('../lib/runtime/application.js');
@@ -27,7 +26,7 @@
   });
 </script>
 
-<div style="display: contents" data-sveltekit-reload>
+<div class="u-contents" data-sveltekit-reload>
   <AppShell />
 </div>
 {#if failure}<p role="alert">{failure}</p>{/if}

@@ -1,4 +1,4 @@
-//! In-memory cache of verified scrypt plugin API keys matching Go's `internal/plugin/key_cache.go`.
+//! In-memory cache of verified scrypt plugin API keys.
 //!
 //! Only successful expensive scrypt checks are cached, keyed by
 //! `SHA-256(stored_hash || 0x00 || raw_token)`. Rotation or revocation changes
@@ -23,7 +23,7 @@ const CACHE_TTL: Duration = Duration::from_secs(60);
 #[derive(Debug, Default)]
 pub struct KeyCache {
     entries: Mutex<HashMap<[u8; 32], Instant>>,
-    /// Held during a scrypt check: at most one runs at a time, as in Go, so a flood
+    /// Held during a scrypt check: at most one runs at a time, so a flood
     /// of wrong keys cannot take every CPU core.
     verifying: tokio::sync::Mutex<()>,
 }

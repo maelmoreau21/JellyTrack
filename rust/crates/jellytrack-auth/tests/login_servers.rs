@@ -179,3 +179,30 @@ async fn accented_names_match_whatever_their_case() {
         .unwrap();
     assert_eq!(account.id, "0123456789abcdef0123456789abcdef");
 }
+
+#[tokio::test]
+async fn a_password_check_that_hangs_leaves_the_next_server_a_chance() {
+    let account = json!([{
+        "Id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "Name": "Alice",
+        "Policy": {"AuthenticationProviderId": LOCAL_AUTHENTICATION_PROVIDER}
+    }]);
+    let router = Router::new()
+        .route("/Users", get(move || std::future::ready(Json(account))))
+        .route(
+            "/Users/AuthenticateByName",
+            post(std::future::pending::<StatusCode>),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hanging = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let tdb = TestDatabase::sqlite_memory().await.unwrap();
+    let working = spawn_jellyfin("Alice").await;
+    add_server(tdb.db(), "s2", "jellyfin", &working).await;
+    let (status, body) = login(&manager(tdb.db(), &hanging), "Alice").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["authServerId"], "s2");
+}

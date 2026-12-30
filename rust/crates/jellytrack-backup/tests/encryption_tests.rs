@@ -1,4 +1,4 @@
-//! Encryption v2/v1 wire-format, key rotation, and Go golden-vector tests.
+//! Encryption v2/v1 wire format, key rotation, and archives of earlier versions.
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -27,7 +27,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn v2_wire_format_layout_matches_go_spec() {
+fn v2_wire_format_layout() {
     let key = BackupKey::from_bytes([42u8; 32]);
     let nonce = [7u8; NONCE_SIZE];
     let plain = b"PK zip payload with private-secret";
@@ -66,7 +66,7 @@ fn v2_wire_format_layout_matches_go_spec() {
 }
 
 #[test]
-fn key_rotation_and_reencrypt_match_go_tests() {
+fn key_rotation_and_reencrypt() {
     let plain = b"PK zip payload with private-secret";
     let ring_v1 = BackupKeyRing::from_raw(Some(&test_key_b64(1)), None).unwrap();
     let old_archive = ring_v1.encrypt_bytes(plain).unwrap();
@@ -151,13 +151,12 @@ fn rejects_plaintext_truncated_and_invalid_keys() {
 }
 
 #[test]
-fn go_reference_wire_format_vectors_match_byte_for_byte() {
-    // Golden vectors generated directly by Go crypto/aes + crypto/cipher.NewGCM
-    // + crypto/sha256 using the exact internal/backup/encryption.go algorithm:
-    // key = [42u8; 32], nonce = [7u8; 12], plain = "JellyTrack v2 Go<->Rust parity vector".
-    const GO_KEY_ID_HEX: &str = "1755d4858d63553d";
-    const GO_V2_HEX: &str = "4a454c4c59545241434b2d4241434b55502d320a1755d4858d63553d070707070707070707070707759a93c92cc057509a2150d6b8dcf05406ab5321eb4e1415da5bf0fe284522649bcf80740c38e4aa7f7b853241ff86abddc4d06f6d";
-    const GO_V1_HEX: &str = "4a454c4c59545241434b2d4241434b55502d310a070707070707070707070707759a93c92cc057509a2150d6b8dcf05406ab5321eb4e1415da5bf0fe284522649bcf80740cd1a502e4f562e9b0aed86420eb59dfd1";
+fn archives_of_earlier_versions_match_byte_for_byte() {
+    // Computed with the algorithm of version 3.4.0, key = [42u8; 32] and
+    // nonce = [7u8; 12]. Never regenerate them.
+    const KEY_ID_HEX: &str = "1755d4858d63553d";
+    const V2_HEX: &str = "4a454c4c59545241434b2d4241434b55502d320a1755d4858d63553d070707070707070707070707759a93c92cc057509a2150d6b8dcf05406ab5321eb4e1415da5bf0fe284522649bcf80740c38e4aa7f7b853241ff86abddc4d06f6d";
+    const V1_HEX: &str = "4a454c4c59545241434b2d4241434b55502d310a070707070707070707070707759a93c92cc057509a2150d6b8dcf05406ab5321eb4e1415da5bf0fe284522649bcf80740cd1a502e4f562e9b0aed86420eb59dfd1";
 
     let decode_hex = |hex: &str| -> Vec<u8> {
         (0..hex.len())
@@ -169,12 +168,22 @@ fn go_reference_wire_format_vectors_match_byte_for_byte() {
     let key = BackupKey::from_bytes([42u8; 32]);
     let plain = b"JellyTrack v2 Go<->Rust parity vector";
 
-    assert_eq!(hex_encode(&key.id()), GO_KEY_ID_HEX);
+    assert_eq!(hex_encode(&key.id()), KEY_ID_HEX);
 
-    let rust_v2 = key.encrypt_v2_with_nonce(plain, [7u8; NONCE_SIZE]).unwrap();
-    assert_eq!(hex_encode(&rust_v2), GO_V2_HEX);
+    let sealed = key.encrypt_v2_with_nonce(plain, [7u8; NONCE_SIZE]).unwrap();
+    assert_eq!(hex_encode(&sealed), V2_HEX);
 
     let ring = BackupKeyRing::from_keys(Some(key), Vec::new());
-    assert_eq!(ring.decrypt_bytes(&decode_hex(GO_V2_HEX)).unwrap(), plain);
-    assert_eq!(ring.decrypt_bytes(&decode_hex(GO_V1_HEX)).unwrap(), plain);
+    assert_eq!(ring.decrypt_bytes(&decode_hex(V2_HEX)).unwrap(), plain);
+    assert_eq!(ring.decrypt_bytes(&decode_hex(V1_HEX)).unwrap(), plain);
+}
+
+/// `BACKUP_ENCRYPTION_KEY` typed by hand may set the unused bits of its last character.
+#[test]
+fn a_key_with_unused_trailing_bits_is_the_same_key() {
+    let canonical = BackupKey::parse("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopo=").unwrap();
+    let typed = BackupKey::parse("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq=").unwrap();
+    let other = BackupKey::parse("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnops=").unwrap();
+    assert_eq!(typed.id(), canonical.id());
+    assert_ne!(typed.id(), other.id());
 }

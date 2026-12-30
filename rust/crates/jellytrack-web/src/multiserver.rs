@@ -1,7 +1,5 @@
 //! Multi-server helpers: server probes, connection states, profile lookup,
 //! and concurrent remote Jellyfin session fan-out.
-//!
-//! Mirrors Go's `internal/api/multiserver.go` and `multiserver_sessions.go`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -123,8 +121,6 @@ pub async fn server_connection_info(db: &Database) -> Result<Vec<ServerConnectio
 }
 
 /// Resolves an account by exact internal ID first, then unambiguous Jellyfin ID or username.
-///
-/// Mirrors Go's `Handler.resolveProfileAccount(r, id)`.
 pub async fn resolve_profile_account(
     db: &Database,
     id: &str,
@@ -213,7 +209,7 @@ fn session_json(session: &Session, server_id: &str, server_name: &str) -> Value 
 
 /// Fetches live Jellyfin sessions across all selected active servers with bounded concurrency.
 ///
-/// Mirrors Go's `Handler.remoteSessions(w, r)` returning `(StatusCode, JSON payload)`.
+/// Returns the status and the JSON payload to answer with.
 pub async fn fetch_remote_sessions(
     state: &AppState,
     principal: Option<&Principal>,

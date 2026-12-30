@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use jellytrack_core::security::encode_hex;
-use jellytrack_db::Database;
+use jellytrack_db::{Database, api_time};
 use serde_json::{Value, json};
 
 use crate::identity::resolve_account;
@@ -110,7 +110,7 @@ pub(crate) async fn handle_auth_session(
                 "jellyfinUserId": resolved_jf_id,
                 "authServerId": p.auth_server_id,
             },
-            "expires": expires_str,
+            "expires": api_time(expires_str),
         }),
     )
 }

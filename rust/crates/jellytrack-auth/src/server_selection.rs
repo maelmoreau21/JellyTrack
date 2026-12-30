@@ -1,7 +1,5 @@
 //! Eligible login servers and the candidate list shared by password login and
 //! OIDC reconciliation.
-//!
-//! Mirrors Go's `internal/auth/server_selection.go`.
 
 use jellytrack_core::provider::ProviderKind;
 use jellytrack_db::Database;
@@ -17,7 +15,7 @@ pub struct LoginServerOption {
     pub id: String,
     /// Human-readable server name.
     pub name: String,
-    /// Media server provider family (omitted on wire for Jellyfin to preserve API parity).
+    /// Media server provider family (omitted on wire for Jellyfin which clients already expect).
     #[serde(default, skip_serializing_if = "ProviderKind::is_default")]
     pub provider: ProviderKind,
 }

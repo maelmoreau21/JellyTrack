@@ -1,8 +1,5 @@
 //! Playback history listing (`GET /api/history`), export (`GET /api/logs/export`),
 //! chart drilldown filters, telemetry enrichment, and anomaly alerts.
-//!
-//! Mirrors Go's `internal/api/history_handlers.go`, `history_recovery.go`,
-//! `history_chart_filters.go`, and `history_export.go`.
 
 mod alerts;
 mod export;

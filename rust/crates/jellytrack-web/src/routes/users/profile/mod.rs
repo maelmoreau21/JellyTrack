@@ -1,8 +1,5 @@
 //! User profile aggregations, 30-day activity, cumulative completion, history
 //! filtering/pagination/enrichment, reconnection tagging, and media subtitle resolution.
-//!
-//! Mirrors Go's `internal/api/users_profile.go` and `enrichHistory` from
-//! `internal/api/history_recovery.go`.
 
 mod aggregate;
 mod history;

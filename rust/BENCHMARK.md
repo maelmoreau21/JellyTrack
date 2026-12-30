@@ -1,7 +1,8 @@
 # Go vs Rust benchmark
 
 Measured on 26 December 2026 with both applications built from the same commit
-tree and started on copies of the same SQLite database.
+tree and started on copies of the same SQLite database. The Go server has since been
+removed: these are the last figures that compare the two.
 
 - Windows 11, Intel Core i9-9900K. Go 1.27.5 (`-trimpath -ldflags "-s -w"`),
   Rust 1.100.1 (`--release`, thin LTO, stripped).

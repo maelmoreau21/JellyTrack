@@ -4,6 +4,7 @@
 pub mod backups;
 pub mod cleanup;
 pub mod health;
+pub mod history_import;
 pub mod logs;
 pub mod maintenance;
 pub mod repair;
@@ -88,7 +89,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         // Backups (export, encrypted full export, import, auto-backup lifecycle)
         .route("/api/backup/export", get(backups::backup_export))
         .route("/api/backup/export/full", post(backups::backup_export_full))
-        .route("/api/backup/import", post(backups::backup_import).layer(DefaultBodyLimit::max(MAX_BACKUP_UPLOAD_BYTES + 1)))
+        .route(
+            "/api/backup/import",
+            post(backups::backup_import).layer(DefaultBodyLimit::max(MAX_BACKUP_UPLOAD_BYTES)),
+        )
+        .route(
+            "/api/backup/import-history",
+            post(history_import::import).layer(DefaultBodyLimit::max(MAX_BACKUP_UPLOAD_BYTES)),
+        )
         .route("/api/backup/auto", get(backups::backup_auto_list))
         .route(
             "/api/backup/auto/trigger",

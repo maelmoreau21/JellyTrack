@@ -1,6 +1,7 @@
 //! Per-address throttling of plugin security audit entries.
 //!
-//! Mirrors Go's `internal/plugin/audit.go`.
+//! Unauthenticated callers can trigger these entries, so each action is written at
+//! most once per address every ten minutes, for a bounded number of addresses.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

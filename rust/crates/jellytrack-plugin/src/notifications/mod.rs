@@ -1,6 +1,5 @@
 //! Asynchronous Discord playback & capacity alert notifications.
 //!
-//! Mirrors Go's `internal/plugin/notifications.go`:
 //! - Never blocks or fails playback ingestion if Discord is unreachable.
 //! - Bounds pending dispatches to [`MAX_PENDING_NOTIFICATIONS`] (8).
 //! - Validates webhook URLs and redirect targets against `is_valid_discord_webhook`.
@@ -105,7 +104,7 @@ pub fn is_allowed_discord_redirect(target_url: &str, previous_hops: usize) -> bo
 }
 
 /// Builds a `reqwest::Client` hardened for Discord webhooks (TLS 1.3 minimum,
-/// 10s timeout, redirect validation matching Go's `newNotificationClient`).
+/// 10s timeout, validated redirects).
 pub fn build_discord_client() -> PluginResult<reqwest::Client> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         if is_allowed_discord_redirect(attempt.url().as_str(), attempt.previous().len()) {

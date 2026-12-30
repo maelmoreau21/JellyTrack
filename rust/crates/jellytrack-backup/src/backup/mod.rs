@@ -44,7 +44,7 @@ pub const MAX_RETAINED_BACKUPS: usize = 10;
 /// Environment variable overriding the auto-backup storage directory.
 pub const BACKUP_DIR_ENV: &str = "BACKUP_DIR";
 
-/// Complete exported database payload (matching Go `backup.ExportData`).
+/// Complete exported database payload.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportData {
@@ -72,7 +72,7 @@ pub struct Manifest {
     pub tables: BTreeMap<String, usize>,
 }
 
-/// Descriptor for a stored auto/manual backup file (matching Go `BackupItem`).
+/// Descriptor for a stored auto/manual backup file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupItem {
@@ -92,7 +92,7 @@ pub enum RestoreMode {
 }
 
 impl RestoreMode {
-    /// Returns `"zip"` or `"json"` matching Go's `RestoreBackupBuffer` return value.
+    /// Returns `"zip"` or `"json"`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Zip => "zip",

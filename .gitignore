@@ -58,5 +58,5 @@ frontend/src/lib/legacy-shell.html
 /docs/**/*.webm
 /docs/**/*.mp4
 
-# Rust rewrite build artifacts
+# Rust build artifacts
 rust/target/

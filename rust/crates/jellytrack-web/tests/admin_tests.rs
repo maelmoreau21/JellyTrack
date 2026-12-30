@@ -278,7 +278,7 @@ async fn security_overview_audit_smart_settings_and_session_policy_work() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(policy["rememberSessionsExpireAfterDays"], false);
 
-    // Rollback test matching Go TestSessionRevocationRollsBackWhenPolicyWriteFails:
+    // A failed policy write rolls the session revocation back.
     sqlx::query(
         r#"CREATE TRIGGER reject_policy_update BEFORE UPDATE ON "GlobalSettings" BEGIN SELECT RAISE(FAIL, 'test write failure'); END"#,
     )

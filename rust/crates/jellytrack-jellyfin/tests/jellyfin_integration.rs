@@ -1,5 +1,4 @@
-//! Integration tests for `jellytrack-jellyfin` mirroring Go's `internal/media`
-//! and `internal/jellyfin` test suites against loopback Axum servers and SQLite.
+//! Synchronization and client behaviour against loopback Axum servers and SQLite.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

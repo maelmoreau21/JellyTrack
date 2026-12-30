@@ -1,7 +1,5 @@
 //! Deep analytics, granular charts, network/transcoding analysis, and peak
 //! demand predictions.
-//!
-//! Mirrors Go's `internal/stats/analytics.go`.
 
 mod deep;
 mod granular;

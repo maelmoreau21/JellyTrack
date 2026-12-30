@@ -49,7 +49,7 @@ pub fn string_value(payload: &Map<String, Value>, keys: &[&str]) -> String {
     first_str(payload, keys).to_owned()
 }
 
-/// Alias for [`string_value`] matching Go's `firstString`.
+/// Alias for [`string_value`].
 pub fn first_string(payload: &Map<String, Value>, keys: &[&str]) -> String {
     string_value(payload, keys)
 }
@@ -179,9 +179,13 @@ pub fn json_text<T: Serialize + ?Sized>(value: &T) -> String {
 }
 
 /// Parses the first comma-separated IP address from `raw` and normalizes it.
+///
+/// An IPv4 address mapped to IPv6 (`::ffff:192.0.2.1`), as dual-stack servers report
+/// it, becomes plain IPv4: one client must not look like two.
 pub fn normalized_ip(raw: &str) -> Option<String> {
     let first = raw.split(',').next().unwrap_or("").trim();
-    first.parse::<IpAddr>().ok().map(|ip| ip.to_string())
+    let address = first.parse::<IpAddr>().ok()?;
+    Some(address.to_canonical().to_string())
 }
 
 /// Extracts non-empty trimmed strings from the first matching JSON array key.
@@ -271,6 +275,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn mapped_ipv4_addresses_become_plain_ipv4() {
+        for raw in [
+            "203.0.113.10",
+            "::ffff:203.0.113.10",
+            " 203.0.113.10 , 10.0.0.1",
+        ] {
+            assert_eq!(normalized_ip(raw).as_deref(), Some("203.0.113.10"), "{raw}");
+        }
+        assert_eq!(normalized_ip("2001:DB8::1").as_deref(), Some("2001:db8::1"));
+        assert_eq!(normalized_ip("unknown"), None);
+    }
 
     #[test]
     fn parses_timestamps_rates_and_labels() {

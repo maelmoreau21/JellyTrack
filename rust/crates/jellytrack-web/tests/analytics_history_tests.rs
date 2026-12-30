@@ -1,7 +1,4 @@
 //! Integration tests for `jellytrack_web::routes::analytics_history`.
-//!
-//! Mirrors Go's `analytics_recovery_test.go`, `geo_recovery_test.go`,
-//! `navigation_test.go`, and `navigation_cleanup_test.go`.
 
 mod support;
 
@@ -389,7 +386,7 @@ async fn navigation_context_hides_secrets_and_honors_wrapped_boundaries() -> Tes
 }
 
 #[tokio::test]
-async fn cleanup_categories_and_wrapped_helpers_match_go_parity() -> TestResult {
+async fn cleanup_categories_and_wrapped_totals_are_consistent() -> TestResult {
     let app = TestApp::new().await?;
     let pool = app.tdb.as_sqlite().ok_or("sqlite pool")?;
 

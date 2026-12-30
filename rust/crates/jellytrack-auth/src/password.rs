@@ -33,8 +33,6 @@ pub fn first_non_empty(values: &[Option<&str>]) -> String {
 
 /// Validates and selects the first acceptable session secret (>= 32 chars, not
 /// prefixed with `"CHANGE_ME"`).
-///
-/// Mirrors Go's `secretValue`.
 pub fn secret_value(values: &[Option<&str>]) -> String {
     for value in values.iter().flatten() {
         let trimmed = value.trim();
@@ -48,8 +46,6 @@ pub fn secret_value(values: &[Option<&str>]) -> String {
 /// Evaluates whether a local admin password satisfies JellyTrack's complexity policy:
 /// 12..=1024 bytes, not case-insensitively equal to `username`, and containing at
 /// least 3 of 4 character classes (lowercase, uppercase, digit, symbol).
-///
-/// Mirrors Go's `strongPassword`.
 pub fn strong_password(username: &str, password: &str) -> bool {
     if password.len() < 12 || password.len() > 1024 || eq_fold(password, username) {
         return false;
@@ -71,7 +67,7 @@ pub fn strong_password(username: &str, password: &str) -> bool {
     classes >= 3
 }
 
-/// Hashes a password with bcrypt using the default cost (10, matching Go's `bcrypt.DefaultCost`).
+/// Hashes a password with bcrypt at cost 10.
 pub fn hash_password(password: &str) -> Result<String, AuthError> {
     Ok(bcrypt::hash(password, 10)?)
 }
@@ -94,8 +90,6 @@ pub(crate) async fn verify_password_blocking(password: &str, hash: &str) -> bool
 }
 
 /// Generates `num_bytes` cryptographically secure random bytes encoded as unpadded URL-safe base64.
-///
-/// Mirrors Go's `randomValue(n)`.
 pub fn random_base64url(num_bytes: usize) -> String {
     URL_SAFE_NO_PAD.encode(generate_random_bytes(num_bytes))
 }
@@ -106,7 +100,7 @@ struct LoginBucket {
     reset_at: Instant,
 }
 
-/// In-memory per-IP/prefix login rate limiter matching Go's `loginAttempts` map
+/// In-memory per-IP/prefix login rate limiter
 /// (5 attempts per 15-minute window, IPv6 grouped by `/64`).
 #[derive(Debug)]
 pub struct LoginRateLimiter {

@@ -1,8 +1,7 @@
 //! HTTP handlers for `/api/users/{id}`, `/api/users/{id}/active-stream`,
 //! and `/api/wrapped/{id}`.
 //!
-//! Mirrors Go's `internal/api/user_handlers.go` and delegates Wrapped
-//! computation to canonical `crate::routes::analytics_history::wrapped`.
+//! Delegates Wrapped computation to canonical `crate::routes::analytics_history::wrapped`.
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};

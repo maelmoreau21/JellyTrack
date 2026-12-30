@@ -14,7 +14,7 @@ use sqlx::{Executor as _, Postgres, Sqlite, SqlitePool, Transaction};
 
 use crate::error::{DbError, DbResult};
 use crate::migrations::migrate_sqlite;
-use crate::open::{open_postgres_pool, open_sqlite_pool};
+use crate::open::{create_private_dir, open_postgres_pool, open_sqlite_pool};
 
 /// Ordered list of tables imported from PostgreSQL into SQLite (respecting
 /// foreign-key dependencies).
@@ -118,8 +118,7 @@ pub async fn import_postgres(
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent_dir)
-        .map_err(|err| DbError::io("create target directory", err))?;
+    create_private_dir(parent_dir).map_err(|err| DbError::io("create target directory", err))?;
 
     let source = open_postgres_pool(source_url, 2, 1).await?;
     let result = run_import(&source, parent_dir, target_path).await;
@@ -449,7 +448,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decode_source_row_matches_go_parity() {
+    fn decode_source_row_keeps_types_and_precision() {
         let columns: Vec<String> = [
             "id",
             "allowAuthFallback",

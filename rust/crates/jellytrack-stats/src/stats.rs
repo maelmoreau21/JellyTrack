@@ -1,6 +1,4 @@
 //! Shared statistics DTOs, 30-day predictions, metadata audit, and list parsing.
-//!
-//! Mirrors Go's `internal/stats/stats.go`.
 
 use chrono::{Duration, Utc};
 use jellytrack_db::{Database, format_utc, list_text};
@@ -172,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn dto_json_field_names_match_go() -> Result<(), serde_json::Error> {
+    fn dto_json_field_names() -> Result<(), serde_json::Error> {
         let pred = PredictionsResult {
             daily_estimated_views: 1.5,
             weekly_estimated_views: 10.5,

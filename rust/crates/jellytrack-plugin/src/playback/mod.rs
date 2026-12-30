@@ -1,7 +1,7 @@
 //! Playback lifecycle, active stream tracking, download ingestion, and telemetry recording.
 //!
-//! Mirrors Go's `internal/plugin/playback.go` with optional MaxMind GeoIP enrichment
-//! via `jellytrack_core::geoip::Resolver`.
+//! Addresses are located through `jellytrack_core::geoip::Resolver` when a MaxMind
+//! database is configured.
 
 pub(crate) mod active_stream;
 pub(crate) mod download;

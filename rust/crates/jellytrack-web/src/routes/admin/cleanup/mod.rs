@@ -1,8 +1,5 @@
 //! Admin media cleanup overview (`GET /api/admin/cleanup`) and stale movie
 //! deletion (`POST /api/admin/cleanup/delete-stale-movies`).
-//!
-//! Mirrors Go's `adminCleanup`, `recoveredDeleteStaleMovies` (`admin_recovery.go`),
-//! and `cleanupCategories` (`navigation_cleanup.go`).
 
 mod stale_movies;
 

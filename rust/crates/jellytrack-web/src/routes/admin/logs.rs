@@ -1,6 +1,4 @@
 //! System log file inventory, audit log listing, clearing, and downloads.
-//!
-//! Mirrors Go's `internal/api/logs_recovery.go` and log handlers in `admin_handlers.go`.
 
 use std::fs::File;
 use std::io::{self, Read as _};
@@ -10,7 +8,7 @@ use axum::Extension;
 use axum::extract::State;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode, Uri};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
 use jellytrack_auth::Principal;
 use jellytrack_core::logging::{LogItem, compact_json_string, normalize_log_pagination};
@@ -19,7 +17,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::audit::record_audit;
-use crate::responses::{bounded_int, json_error, json_response, query_map};
+use crate::responses::{bounded_int, file_response, json_error, json_response, query_map};
 use crate::state::AppState;
 
 const ACTIVE_LOG_FILE: &str = "jellytrack.log";
@@ -193,11 +191,9 @@ pub async fn download_system_logs(uri: Uri) -> Response {
         return json_error(StatusCode::NOT_FOUND, "Fichier de journal introuvable.");
     };
 
-    let Ok(contents) = tokio::fs::read(&path).await else {
+    let Ok(mut response) = file_response(&path).await else {
         return json_error(StatusCode::NOT_FOUND, "Fichier de journal introuvable.");
     };
-
-    let mut response = (StatusCode::OK, contents).into_response();
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_TYPE,

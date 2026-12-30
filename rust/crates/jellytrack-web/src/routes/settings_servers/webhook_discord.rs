@@ -1,7 +1,4 @@
 //! Monthly Discord newsletter dispatch and host-checked Jellyfin webhook endpoints.
-//!
-//! Mirrors Go's `internal/api/newsletter_discord.go`, `discordPost` in
-//! `internal/api/admin_handlers.go`, and `internal/api/webhook_handlers.go`.
 
 use axum::Extension;
 use axum::body::Bytes;

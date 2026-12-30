@@ -2,7 +2,7 @@
 //! arrays, JSON columns, timestamps and numeric aggregates are typed differently,
 //! and a query valid on one may fail on the other.
 //!
-//! Port of Go's `internal/api/driver_parity_test.go`. Skipped unless
+//! Skipped unless
 //! `JELLYTRACK_TEST_POSTGRES_URL` points to a local PostgreSQL server.
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::type_complexity)]

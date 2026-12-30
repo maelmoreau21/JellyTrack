@@ -1,11 +1,9 @@
 //! Authentication, session management, OIDC/SSO integration, role guards,
-//! personal account linking, and user directory management.
-//!
-//! Ports Go's `internal/auth/*` and `internal/users/*` with full SQLite and
-//! PostgreSQL parity.
+//! personal account linking, and user directory management, on SQLite and PostgreSQL.
 
 pub mod accounts;
 pub mod error;
+mod id_token;
 pub mod identity;
 pub mod login_policy;
 pub mod manager;

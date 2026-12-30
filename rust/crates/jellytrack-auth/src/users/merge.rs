@@ -56,8 +56,6 @@ impl From<DailyStatTuple> for DailyStatRow {
 /// 3. Merges `"DailyStats"` rows safely without unique-key collision.
 /// 4. Deletes the source user.
 /// 5. Records an `"admin.users.merge"` entry in `"AdminAuditLog"`.
-///
-/// Mirrors Go's `users.MergeUsers`.
 pub async fn merge_users(
     db: &Database,
     source_user_id: &str,

@@ -1,6 +1,6 @@
 //! Plugin API key hashing, verification, scoped `jts4.` tokens, and expiry checks.
 //!
-//! Mirrors Go's `internal/plugin/keys.go` and `internal/settings/settings.go` scrypt format:
+//! Stored hashes use the scrypt format
 //! `s1$<base64url-nopad salt>$<base64url-nopad 64-byte scrypt digest>` with
 //! `N = 2^14`, `r = 8`, `p = 1`.
 
@@ -19,11 +19,12 @@ use crate::key_cache::KeyCache;
 /// Length in bytes of scrypt-derived plugin API key hashes.
 pub const KEY_HASH_LENGTH: usize = 64;
 
-/// Scrypt `log_n` parameter (`2^14 = 16384`), matching Go `1<<14`.
+/// Scrypt `log_n` parameter (`2^14 = 16384`). Stored hashes do not carry the three
+/// parameters: changing one would refuse every existing key.
 const SCRYPT_LOG_N: u8 = 14;
-/// Scrypt block size parameter `r`, matching Go `8`.
+/// Scrypt block size parameter `r`.
 const SCRYPT_R: u32 = 8;
-/// Scrypt parallelism parameter `p`, matching Go `1`.
+/// Scrypt parallelism parameter `p`.
 const SCRYPT_P: u32 = 1;
 
 /// Domain-separation context for HMAC-SHA256 server-scoped `jts4.` tokens.
@@ -75,7 +76,7 @@ pub fn generate_plugin_key(pepper: &str) -> PluginResult<(String, String)> {
     Ok((raw_key, hashed_key))
 }
 
-/// Hashes an explicit `raw_key` with a fresh random 16-byte salt into Go's `s1$...` format.
+/// Hashes an explicit `raw_key` with a fresh random 16-byte salt into the `s1$...` format.
 pub fn hash_plugin_key(raw_key: &str, pepper: &str) -> PluginResult<String> {
     let salt = generate_random_bytes(16);
     let input = if pepper.is_empty() {
@@ -279,14 +280,17 @@ pub fn valid_expiry(value: Option<&str>) -> bool {
 }
 
 /// Resolves the ordered list of candidate peppers from primary + legacy CSV env vars.
+///
+/// Without former peppers the list also holds the empty one: a key created before any
+/// secret was configured keeps working once `JELLYTRACK_SECRET` is added.
 pub fn resolve_peppers(primary: Option<&str>, previous_csv: Option<&str>) -> Vec<String> {
-    let mut list = Vec::new();
-    list.push(primary.unwrap_or_default().trim().to_owned());
-    if let Some(csv) = previous_csv {
-        for item in csv.split(',') {
-            list.push(item.trim().to_owned());
-        }
-    }
+    let mut list = vec![primary.unwrap_or_default().to_owned()];
+    list.extend(
+        previous_csv
+            .unwrap_or_default()
+            .split(',')
+            .map(str::to_owned),
+    );
     unique_strings(&list)
 }
 
@@ -400,6 +404,20 @@ mod tests {
                 .await
         );
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn a_key_created_without_a_secret_survives_adding_one() {
+        let (raw, hashed) = generate_plugin_key("").unwrap();
+        assert!(verify_hash(
+            &raw,
+            &hashed,
+            &resolve_peppers(Some("secret"), None)
+        ));
+        assert_eq!(
+            resolve_peppers(Some("new"), Some("old, older,new")),
+            ["new", "old", "older"]
+        );
     }
 
     #[test]

@@ -1,6 +1,4 @@
 //! Navigation presentation context (`GET /api/navigation`).
-//!
-//! Mirrors Go's `internal/api/navigation.go`.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -126,9 +124,9 @@ async fn fetch_wrapped_settings(db: &Database, sql: &str) -> Option<WrappedSetti
     }
 }
 
-/// Evaluates whether the Wrapped banner is visible for `now`, matching Go's
-/// `historicalWrappedVisible` (including midnight on the last day and
-/// current-year anchor for periods spanning December -> January).
+/// Evaluates whether the Wrapped banner is visible for `now`: until midnight at the
+/// start of the last day, and starting in the current year for periods spanning
+/// December -> January.
 pub fn historical_wrapped_visible<Tz: TimeZone>(
     now: &DateTime<Tz>,
     sm: i32,

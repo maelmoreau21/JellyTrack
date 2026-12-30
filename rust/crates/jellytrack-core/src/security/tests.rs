@@ -9,7 +9,7 @@ use crate::error::SecurityError;
 use super::*;
 
 #[test]
-fn cloud_metadata_host_matches_go_cases() {
+fn cloud_metadata_hosts_are_recognized() {
     let metadata_hosts = [
         "169.254.169.254",
         "metadata.google.internal",
@@ -49,7 +49,7 @@ fn cloud_metadata_host_matches_go_cases() {
 }
 
 #[test]
-fn discord_webhook_validation_matches_go() {
+fn discord_webhooks_are_validated() {
     for u in [
         "https://discord.com/api/webhooks/123456789/abcdef",
         "https://discordapp.com/api/webhooks/123456789/abcdef",
@@ -74,7 +74,7 @@ fn discord_webhook_validation_matches_go() {
 }
 
 #[test]
-fn validate_safe_server_url_matches_go() {
+fn server_urls_are_validated() {
     assert!(validate_safe_server_url("http://192.168.1.50:8096").is_ok());
     assert!(validate_safe_server_url("https://jellyfin.example.com").is_ok());
 
@@ -98,7 +98,7 @@ fn validate_safe_server_url_matches_go() {
 }
 
 #[test]
-fn unsafe_server_ip_and_plaintext_policy_match_go() {
+fn unsafe_server_ips_and_public_plaintext_are_refused() {
     for ip in [
         "169.254.169.254",
         "::ffff:169.254.169.254",
@@ -199,7 +199,7 @@ fn crypto_helpers_and_constant_time_eq() {
 }
 
 #[test]
-fn security_overview_json_parity() {
+fn security_overview_json_names() {
     let overview = SecurityOverviewResult::default();
     let val = serde_json::to_value(&overview).unwrap();
     assert!(val.get("totalAudit24h").is_some());

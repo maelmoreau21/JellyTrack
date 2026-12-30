@@ -1,3 +1,7 @@
+<script lang="ts">
+  import ActionDialog from './ActionDialog.svelte';
+  import Toasts from './Toasts.svelte';
+</script>
 
   <div id="app-root">
     <aside class="sidebar" id="app-sidebar"></aside>
@@ -16,29 +20,10 @@
 
       <!-- Router Viewport Outlet -->
       <main id="app-main">
-        <!-- Rendered dynamically by app.js router -->
+        <!-- Filled by the router of application.js -->
       </main>
     </div>
   </div>
 
-  <!-- Global Action Modal (Kill stream, confirmations, forms) -->
-  <div class="modal-backdrop" id="action-modal" role="dialog" aria-modal="true" aria-labelledby="action-modal-title">
-    <div class="modal-box">
-      <div class="modal-header">
-        <h2 class="modal-title" id="action-modal-title">JellyTrack</h2>
-        <button class="btn btn-icon btn-sm" id="action-modal-close" data-i18n-aria-label="common.close" aria-label="Close">✕</button>
-      </div>
-      <div class="modal-body" id="action-modal-body">
-        <!-- Dynamic content -->
-      </div>
-      <div class="modal-footer" id="action-modal-footer">
-        <button class="btn btn-secondary" id="action-modal-cancel" data-i18n="common.cancel">Cancel</button>
-        <button class="btn btn-primary" id="action-modal-confirm" data-i18n="ui.confirm">Confirm</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Floating Toast Notifications Container -->
-  <div id="toast-container" aria-live="polite"></div>
-
-  <!-- Main Vanilla JS Client Application -->
+  <ActionDialog />
+  <Toasts />

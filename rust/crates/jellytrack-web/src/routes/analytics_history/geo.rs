@@ -1,6 +1,4 @@
 //! Geographic playback statistics handler (`GET /api/geo-stats`).
-//!
-//! Mirrors Go's `internal/api/geo_recovery.go`.
 
 use std::collections::HashMap;
 

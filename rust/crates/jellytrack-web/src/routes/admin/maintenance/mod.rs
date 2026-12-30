@@ -1,7 +1,4 @@
 //! Maintenance, predictions, metadata audit, and poster rotator endpoints.
-//!
-//! Mirrors Go's `internal/api/maintenance_handlers.go` plus `predictions`,
-//! `metadataAudit`, and `posterRotatorRotate` from `admin_handlers.go`.
 
 mod poster_rotator;
 

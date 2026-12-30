@@ -1,7 +1,6 @@
 //! SSRF-hardened Jellyfin media & user image proxy handlers.
 //!
-//! Mirrors Go's `internal/api/proxy_handlers.go`: enforces per-user library and
-//! self-avatar access, blocks redirects and cloud metadata / unsafe upstream IPs,
+//! Enforces per-user library and self-avatar access, blocks redirects and cloud metadata / unsafe upstream IPs,
 //! whitelists image MIME types, caps response size at 16 MiB, and falls back to
 //! safe SVG placeholders (or 404 when `?fallback=none`).
 

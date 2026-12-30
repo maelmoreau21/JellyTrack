@@ -148,6 +148,20 @@ fn auto_detects_postgres_from_jellytrack_db_env_vars_with_special_password() {
 }
 
 #[test]
+fn postgres_credentials_and_name_are_fully_encoded() {
+    let url = resolve_postgres_url_with(env_from(&[
+        ("DB_HOST", "db"),
+        ("DB_USER", "50%40"),
+        ("DB_PASSWORD", "a%40b+c 100%"),
+        ("DB_NAME", "tracks?#1%20"),
+    ]));
+    assert_eq!(
+        url,
+        "postgres://50%2540:a%2540b%2Bc%20100%25@db:5432/tracks%3F%231%2520?sslmode=disable"
+    );
+}
+
+#[test]
 fn supports_external_postgres_with_sslmode() {
     let cfg = Config::load_from_env(env_from(&[
         ("DATABASE_DRIVER", "postgres"),
@@ -179,7 +193,7 @@ fn splits_host_port_in_db_host() {
 }
 
 #[test]
-fn parses_dotenv_entries_like_go() {
+fn parses_dotenv_entries() {
     let content = "\
 # comment
   

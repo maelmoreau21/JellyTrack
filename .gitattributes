@@ -1,4 +1,7 @@
-# Go embeds web/svelte and checks each file against the SHA-256 in
+# The binary embeds web/svelte and a test checks each file against the SHA-256 in
 # frontend-manifest.json: never convert line endings there (core.autocrlf
-# on Windows would break TestSvelteKitDeliveryAndAllCompiledModules).
+# on Windows would break that test).
 web/svelte/** -text
+
+# Encrypted backups and certificates used by the tests: keep every byte.
+rust/crates/*/tests/fixtures/* -text

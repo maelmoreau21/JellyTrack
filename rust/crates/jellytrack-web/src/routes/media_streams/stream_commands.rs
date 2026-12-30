@@ -1,6 +1,4 @@
 //! Admin remote stream control commands (`POST /api/jellyfin/kill-stream`, `send-message`).
-//!
-//! Mirrors Go's `killStream` and `sendMessage` in `internal/api/stream_handlers.go`.
 
 use std::time::Duration;
 

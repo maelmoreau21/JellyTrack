@@ -1,7 +1,5 @@
 //! Personal multi-account Wrapped (`/api/me/wrapped`) and server-admin own-server
 //! endpoints (`/api/me/server`, `/api/me/server/sync`).
-//!
-//! Mirrors Go's `internal/api/personal_accounts.go`.
 
 use std::sync::Arc;
 use std::time::Duration;

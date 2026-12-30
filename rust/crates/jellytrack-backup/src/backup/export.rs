@@ -66,6 +66,24 @@ async fn create_archive(
     .await
 }
 
+type Rows = [Map<String, Value>];
+
+/// Content of `database.json`. It borrows the rows: `json!` would hold a second copy
+/// of the whole database in memory.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DatabaseDocument<'a> {
+    snapshot_format: u8,
+    person_accounts: &'a Rows,
+    servers: &'a Rows,
+    users: &'a Rows,
+    media: &'a Rows,
+    playback_history: &'a Rows,
+    telemetry_events: &'a Rows,
+    daily_stats: &'a Rows,
+    admin_audit_logs: &'a Rows,
+}
+
 fn build_zip(
     mut data: ExportData,
     include_secrets: bool,
@@ -96,17 +114,17 @@ fn build_zip(
         tables,
     };
 
-    let db_content = json!({
-        "snapshotFormat": 1,
-        "personAccounts": data.person_accounts,
-        "servers": data.servers,
-        "users": data.users,
-        "media": data.media,
-        "playbackHistory": data.playback_history,
-        "telemetryEvents": data.telemetry_events,
-        "dailyStats": data.daily_stats,
-        "adminAuditLogs": data.admin_audit_logs,
-    });
+    let db_content = DatabaseDocument {
+        snapshot_format: 1,
+        person_accounts: &data.person_accounts,
+        servers: &data.servers,
+        users: &data.users,
+        media: &data.media,
+        playback_history: &data.playback_history,
+        telemetry_events: &data.telemetry_events,
+        daily_stats: &data.daily_stats,
+        admin_audit_logs: &data.admin_audit_logs,
+    };
 
     let settings_content = json!({
         "version": "3.0",

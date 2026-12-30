@@ -1,6 +1,4 @@
 //! Who may open the monthly recap and publish it to Discord.
-//!
-//! Mirrors Go's `internal/api/newsletter_access.go`.
 
 use chrono::{DateTime, Utc};
 use jellytrack_auth::Principal;

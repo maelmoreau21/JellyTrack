@@ -1,7 +1,4 @@
 //! Media detail and metadata route handlers with concurrent hierarchy/metrics loading.
-//!
-//! Mirrors Go's `mediaDetail` and `mediaMetadata` in `internal/api/media_handlers.go`
-//! and `internal/api/media_recovery.go`.
 
 use std::collections::{HashMap, HashSet};
 

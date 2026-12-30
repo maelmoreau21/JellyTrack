@@ -1,8 +1,7 @@
 //! Post-quantum TLS 1.3 transport policy shared by all clients and servers.
 //!
-//! Mirrors Go's `internal/pqtls/pqtls.go` using `rustls` backed by the `aws-lc-rs`
-//! cryptographic provider, which natively implements the three hybrid ML-KEM key
-//! exchange groups used by JellyTrack:
+//! Uses `rustls` backed by the `aws-lc-rs` cryptographic provider, which natively
+//! implements the three hybrid ML-KEM key exchange groups used by JellyTrack:
 //!
 //! - [`rustls::NamedGroup::X25519MLKEM768`] (`aws_lc_rs::kx_group::X25519MLKEM768`)
 //! - [`rustls::NamedGroup::secp256r1MLKEM768`] (`aws_lc_rs::kx_group::SECP256R1MLKEM768`)
@@ -116,7 +115,7 @@ pub fn server_config(
 
 /// Describes how an incoming request reached JellyTrack, for the admin security view.
 ///
-/// Mirrors Go's `pqtls.Transport`: behind a reverse proxy the negotiated TLS group
+/// Behind a reverse proxy the negotiated TLS group
 /// is not visible to JellyTrack, so `mode` is `"proxy"`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transport {
@@ -154,7 +153,7 @@ pub fn transport_of(negotiated_group: Option<NamedGroup>, forwarded_https: bool)
     }
 }
 
-/// Returns the canonical display name for a TLS key exchange group matching Go's `CurveID.String()`.
+/// Returns the canonical display name of a TLS key exchange group, as shown in the admin view.
 pub fn group_name(group: NamedGroup) -> String {
     match group {
         NamedGroup::X25519MLKEM768 => "X25519MLKEM768".to_owned(),
@@ -242,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn transport_of_matches_go_cases_and_json_shape() {
+    fn transport_of_describes_each_mode() {
         let pq = transport_of(Some(NamedGroup::X25519MLKEM768), false);
         assert_eq!(pq.mode, "post-quantum");
         assert_eq!(pq.group.as_deref(), Some("X25519MLKEM768"));

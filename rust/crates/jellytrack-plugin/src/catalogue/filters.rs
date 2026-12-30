@@ -35,6 +35,10 @@ pub fn ignored_library_response() -> (u16, Value) {
 
 /// Reports whether a media item belongs to a library listed in `excluded`, either
 /// globally or for this server.
+///
+/// An entry without a server is a library name, or a category key such as `movies`.
+/// Keys are always lowercase: excluding the library "Films" must not drop the
+/// playbacks of every other film library.
 pub async fn is_library_excluded(
     db: &Database,
     excluded: &[String],
@@ -74,12 +78,13 @@ pub async fn is_library_excluded(
             }
             continue;
         }
-        let key = normalize_library_key(item);
         if !normalized_library.is_empty() && normalized_library == normalize_library_identity(item)
         {
             return true;
         }
-        if !key.is_empty()
+        let key = normalize_library_key(item);
+        if !item.contains(char::is_uppercase)
+            && !key.is_empty()
             && (key == normalized_collection || key == inferred || key == normalized_type)
         {
             return true;
@@ -115,7 +120,7 @@ async fn stored_library_name(db: &Database, server_id: &str, media_key: &str) ->
     .flatten()
 }
 
-/// Decodes URL query-escaped text (`+` -> space, `%XX` -> byte), mirroring Go's `url.QueryUnescape`.
+/// Decodes URL query-escaped text (`+` -> space, `%XX` -> byte).
 fn query_unescape(input: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(input.len());
     let raw = input.as_bytes();
@@ -216,7 +221,7 @@ pub fn normalize_resolution(value: &str) -> String {
     trimmed.to_owned()
 }
 
-/// Normalizes a library or collection key with alias canonicalization matching Go.
+/// Normalizes a library or collection key, mapping its aliases to one canonical key.
 pub fn normalize_library_key(value: &str) -> String {
     let cleaned: String = value
         .chars()

@@ -71,7 +71,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn list_text_matches_go_expressions() {
+    fn list_text_selects_json_on_both_databases() {
         assert_eq!(
             list_text(DatabaseDriver::Postgres, r#""genres""#),
             r#"COALESCE(to_json("genres")::text,'[]')"#

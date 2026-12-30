@@ -1,11 +1,12 @@
 //! Time-range, media-type, server, and library exclusion filters shared by
 //! dashboard and analytics queries.
-//!
-//! Mirrors Go's `internal/stats/filter.go`.
 
-use chrono::{DateTime, Days, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{
+    DateTime, Days, Duration, DurationRound as _, LocalResult, NaiveDate, NaiveDateTime,
+    Offset as _, TimeZone, Utc,
+};
 use chrono_tz::Tz;
-use jellytrack_core::config::location_name;
+use jellytrack_core::config::{DatabaseDriver, location_name};
 use jellytrack_db::format_utc;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgArguments;
@@ -14,6 +15,9 @@ use sqlx::sqlite::SqliteArguments;
 use sqlx::{Postgres, Sqlite};
 
 use crate::error::{StatsError, StatsResult};
+
+/// Years of daylight saving changes [`local_hour_expr`] knows on SQLite.
+const LOCAL_HOUR_YEARS: i64 = 15;
 
 /// Scope and time bounds for dashboard and analytics aggregations.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,8 +88,6 @@ pub struct AnalyticsConditions {
 }
 
 /// Returns the configured display/calendar timezone (`TZ`), falling back to `UTC`.
-///
-/// Matches Go's `config.Location()`.
 pub fn configured_timezone() -> Tz {
     location_name().parse::<Tz>().unwrap_or(Tz::UTC)
 }
@@ -115,9 +117,9 @@ pub fn time_bounds(filter: &DashboardFilter, now: DateTime<Tz>) -> StatsResult<T
             if to_date < from_date {
                 return Err(StatsError::InvalidEndDate);
             }
-            let from_dt = resolve_midnight(tz, from_date)?;
+            let from_dt = local_midnight(tz, from_date)?;
             let next_day = to_date.succ_opt().ok_or(StatsError::InvalidEndDate)?;
-            let to_dt = resolve_midnight(tz, next_day)?;
+            let to_dt = local_midnight(tz, next_day)?;
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let span_days =
                 ((to_dt.timestamp() - from_dt.timestamp()) as f64 / 86_400.0).round() as i32;
@@ -149,7 +151,7 @@ pub fn time_bounds(filter: &DashboardFilter, now: DateTime<Tz>) -> StatsResult<T
         .ok_or_else(|| StatsError::InvalidTimeRange(filter.time_range.clone()))?;
 
     let from = if days > 1 {
-        resolve_midnight(tz, target_date)?
+        local_midnight(tz, target_date)?
     } else {
         resolve_local_datetime(
             tz,
@@ -287,7 +289,51 @@ pub fn bind_postgres_query<'q>(
     query
 }
 
-fn resolve_midnight(tz: Tz, date: NaiveDate) -> StatsResult<DateTime<Tz>> {
+/// SQL giving the hour (0-23) of a UTC timestamp column in the calendar timezone.
+///
+/// SQLite knows no timezone, so the daylight saving changes of the last
+/// [`LOCAL_HOUR_YEARS`] years become the branches of a `CASE`.
+pub fn local_hour_expr(driver: DatabaseDriver, column: &str, now: DateTime<Tz>) -> String {
+    let tz = now.timezone();
+    if driver == DatabaseDriver::Postgres {
+        return format!("EXTRACT(HOUR FROM timezone('{}', {column}))", tz.name());
+    }
+    let hour =
+        |offset: i32| format!("CAST(strftime('%H', {column}, '{offset:+} seconds') AS INTEGER)");
+    let offset_at = |at: DateTime<Utc>| at.with_timezone(&tz).offset().fix().local_minus_utc();
+    let mut at = (now - Duration::days(LOCAL_HOUR_YEARS * 366)).to_utc();
+    let mut offset = offset_at(at);
+    let first = hour(offset);
+    let mut branches = Vec::new();
+    while at < now {
+        let next = at + Duration::days(1);
+        if offset_at(next) != offset {
+            let mut change = at;
+            while offset_at(change) == offset {
+                change += Duration::minutes(30);
+            }
+            // Changes happen on a round half hour; the scan may start in between.
+            let change = change
+                .duration_trunc(Duration::minutes(30))
+                .unwrap_or(change);
+            offset = offset_at(next);
+            branches.push(format!(
+                "WHEN {column} >= '{}' THEN {}",
+                format_utc(change),
+                hour(offset)
+            ));
+        }
+        at = next;
+    }
+    if branches.is_empty() {
+        return first;
+    }
+    branches.reverse();
+    format!("(CASE {} ELSE {first} END)", branches.join(" "))
+}
+
+/// First instant of a calendar day in `tz`.
+pub fn local_midnight(tz: Tz, date: NaiveDate) -> StatsResult<DateTime<Tz>> {
     let naive = date
         .and_hms_opt(0, 0, 0)
         .ok_or(StatsError::InvalidStartDate)?;
@@ -304,7 +350,7 @@ fn resolve_local_datetime(tz: Tz, naive: NaiveDateTime, fallback: DateTime<Tz>) 
         LocalResult::Ambiguous(earliest, _) => earliest,
         LocalResult::None => {
             // Spring-forward DST gap: advance by 1 hour to land on the first valid local instant.
-            let shifted = naive + chrono::Duration::hours(1);
+            let shifted = naive + Duration::hours(1);
             match tz.from_local_datetime(&shifted) {
                 LocalResult::Single(dt) => dt,
                 LocalResult::Ambiguous(earliest, _) => earliest,

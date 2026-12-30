@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, NaiveDate, Utc};
 use jellytrack_core::config::DatabaseDriver;
 use jellytrack_db::import_postgres::quote_identifier;
-use jellytrack_db::{Database, bind_query, parse_time};
+use jellytrack_db::{Database, api_time, bind_query, parse_time};
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
 use sqlx::{Column as _, Executor, Postgres, Row as _, Sqlite, Transaction};
@@ -51,7 +51,7 @@ pub(crate) const CLEAR_TABLES_ORDER: &[&str] = &[
 ];
 
 /// Decodes JSON bytes and ensures no trailing non-whitespace tokens follow the
-/// root value (exact parity with Go `decodeBackupJSON`).
+/// root value.
 pub(crate) fn decode_backup_json(data: &[u8]) -> BackupResult<Value> {
     let mut deserializer = serde_json::Deserializer::from_slice(data);
     let value = Value::deserialize(&mut deserializer)?;
@@ -147,7 +147,6 @@ pub(crate) async fn restore_snapshot(
                 restore_snapshot_table_sqlite(&mut tx, table, data.get(key)).await?;
             }
 
-            normalize_started_at(&mut tx).await?;
             restore_global_settings_sqlite(&mut tx, settings).await?;
 
             tx.commit()
@@ -183,16 +182,9 @@ pub(crate) async fn restore_snapshot(
     Ok(())
 }
 
-/// Applies SQLite migration 012 to restored rows: an older backup still carries the
-/// `CURRENT_TIMESTAMP` form, which date filters compare wrongly as text.
-pub(crate) async fn normalize_started_at(tx: &mut Transaction<'_, Sqlite>) -> BackupResult<()> {
-    sqlx::query(
-        r#"UPDATE "PlaybackHistory" SET "startedAt" = replace("startedAt", ' ', 'T') || 'Z' WHERE "startedAt" GLOB '????-??-?? ??:??:??'"#,
-    )
-    .execute(&mut **tx)
-    .await
-    .map_err(|err| BackupError::sqlx("normalize playback timestamps", err))?;
-    Ok(())
+/// Reports whether a snapshot column holds an instant.
+fn is_timestamp_column(column: &str) -> bool {
+    column.ends_with("At") || matches!(column, "lastActive" | "dateAdded")
 }
 
 async fn restore_snapshot_table_sqlite(
@@ -246,7 +238,7 @@ async fn restore_snapshot_table_sqlite(
         for col_name in &column_order {
             if let Some(val) = row.get(col_name) {
                 cols.push(quote_identifier(col_name));
-                values.push(val);
+                values.push((col_name, val));
             }
         }
 
@@ -258,8 +250,8 @@ async fn restore_snapshot_table_sqlite(
         );
 
         let mut query = sqlx::query(sqlx::AssertSqlSafe(&*insert_sql));
-        for (col_name, val) in cols.iter().zip(values) {
-            query = bind_sqlite_snapshot_value(query, val, col_name)?;
+        for (column, value) in values {
+            query = bind_sqlite_snapshot_value(query, value, column)?;
         }
 
         query
@@ -291,6 +283,11 @@ fn bind_sqlite_snapshot_value<'q>(
                     "invalid numeric value for {column}"
                 )))
             }
+        }
+        // Date filters compare this text with UTC bounds. Older SQLite backups hold
+        // `2026-01-02 03:04:05`, and PostgreSQL ones the offset of their server.
+        Value::String(text) if is_timestamp_column(column) => {
+            Ok(query.bind(api_time(text.clone())))
         }
         Value::String(text) => Ok(query.bind(text.clone())),
         Value::Array(_) | Value::Object(_) => Ok(query.bind(serde_json::to_string(value)?)),

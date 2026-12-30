@@ -1,5 +1,5 @@
 // Chart.js instances and their shared styling.
-export function createChartHelper(I18n) {
+export function createChartHelper(I18n, Utils) {
   const ChartHelper = {
     instances: {},
 
@@ -93,18 +93,7 @@ export function createChartHelper(I18n) {
       };
     },
 
-    formatCompactHours(val) {
-      const v = Number(val);
-      if (!Number.isFinite(v) || v === 0) return '0h';
-      const abs = Math.abs(v);
-      const sign = v < 0 ? '-' : '';
-      if (abs < 1 / 60) return `${sign}${Math.max(1, Math.round(abs * 3600))}s`;
-      if (abs < 1) return `${sign}${Math.round(abs * 60)}m`;
-      if (abs < 10) return `${sign}${abs.toFixed(1).replace(/\.0$/, '')}h`;
-      return `${sign}${Math.round(abs)}h`;
-    },
-
-    renderLine(canvasId, labels, data, label = 'Lectures', color = null) {
+    renderLine(canvasId, labels, data, label = '', color = null) {
       this.destroy(canvasId);
       const ctx = document.getElementById(canvasId);
       if (!ctx || !window.Chart) return;
@@ -189,7 +178,7 @@ export function createChartHelper(I18n) {
               },
             },
             tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || (options.isHours ? {
-              label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
+              label: (ctx) => `${ctx.dataset.label}: ${Utils.formatHours(ctx.parsed.y)}`
             } : {})),
           },
           scales: {
@@ -202,7 +191,7 @@ export function createChartHelper(I18n) {
               ticks: {
                 color: tc.text,
                 font: { size: 10 },
-                callback: options.isHours ? (v) => ChartHelper.formatCompactHours(v) : (v) => v,
+                callback: options.isHours ? (v) => Utils.formatHours(v) : (v) => v,
               },
               beginAtZero: true,
             },
@@ -224,7 +213,7 @@ export function createChartHelper(I18n) {
         data: {
           labels,
           datasets: [{
-            label: options.label || 'Sessions',
+            label: options.label || '',
             data,
             backgroundColor: bgColors,
             borderRadius: 4,
@@ -241,7 +230,9 @@ export function createChartHelper(I18n) {
           } : undefined,
           plugins: {
             legend: { display: false },
-            tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || {}, { padding: 8 }),
+            tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || (options.isHours ? {
+              label: (ctx) => Utils.formatHours(ctx.parsed.y)
+            } : {}), { padding: 8 }),
           },
           scales: {
             x: {
@@ -254,7 +245,7 @@ export function createChartHelper(I18n) {
                 color: tc.text,
                 font: { size: 10 },
                 precision: 0,
-                callback: options.isHours ? (v) => `${v}h` : (v) => v,
+                callback: options.isHours ? (v) => Utils.formatHours(v) : (v) => v,
               },
               beginAtZero: true,
             },
@@ -274,7 +265,7 @@ export function createChartHelper(I18n) {
         data: {
           labels,
           datasets: [{
-            label: options.label || 'Valeur',
+            label: options.label || '',
             data,
             backgroundColor: options.backgroundColors || tc.primary,
             borderRadius: 4,
@@ -352,7 +343,7 @@ export function createChartHelper(I18n) {
                 const val = ctx.parsed;
                 const total = ctx.dataset.data.reduce((a, b) => a + Number(b || 0), 0);
                 const pct = total > 0 ? Math.round((val / total) * 100) : 0;
-                return `${ctx.label}: ${options.isHours ? ChartHelper.formatCompactHours(val) : val} (${pct}%)`;
+                return `${ctx.label}: ${options.isHours ? Utils.formatHours(val) : val} (${pct}%)`;
               },
             }),
           },
@@ -422,7 +413,7 @@ export function createChartHelper(I18n) {
         data: {
           labels,
           datasets: [{
-            label: options.label || 'Valeur',
+            label: options.label || '',
             data,
             borderColor: col,
             backgroundColor: col + '33',
@@ -443,7 +434,7 @@ export function createChartHelper(I18n) {
           plugins: {
             legend: { display: false },
             tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || (options.isHours ? {
-              label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
+              label: (ctx) => `${ctx.dataset.label}: ${Utils.formatHours(ctx.parsed.y)}`
             } : {}), { padding: 8 }),
           },
           scales: {
@@ -457,7 +448,7 @@ export function createChartHelper(I18n) {
                 color: tc.text,
                 font: { size: 10 },
                 precision: 0,
-                callback: options.isHours ? (v) => `${v}h` : (v) => v,
+                callback: options.isHours ? (v) => Utils.formatHours(v) : (v) => v,
               },
               beginAtZero: true,
             },
@@ -500,7 +491,7 @@ export function createChartHelper(I18n) {
               labels: { color: tc.text, font: { size: 11 }, boxWidth: 10, usePointStyle: true },
             },
             tooltip: this.buildTooltipOptions(tc, options.tooltipCallbacks || (options.isHours ? {
-              label: (ctx) => `${ctx.dataset.label}: ${ChartHelper.formatCompactHours(ctx.parsed.y)}`
+              label: (ctx) => `${ctx.dataset.label}: ${Utils.formatHours(ctx.parsed.y)}`
             } : {}), { padding: 8 }),
           },
           scales: {
@@ -516,7 +507,7 @@ export function createChartHelper(I18n) {
                 color: tc.text,
                 font: { size: 10 },
                 precision: 0,
-                callback: options.isHours ? (v) => `${v}h` : (v) => v,
+                callback: options.isHours ? (v) => Utils.formatHours(v) : (v) => v,
               },
               beginAtZero: true,
             },

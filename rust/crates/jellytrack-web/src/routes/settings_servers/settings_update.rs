@@ -1,6 +1,4 @@
 //! Partial update validation and HTTP handler for `POST /api/settings`.
-//!
-//! Mirrors Go's `internal/api/settings_recovery.go`.
 
 use axum::body::Bytes;
 use axum::extract::State;

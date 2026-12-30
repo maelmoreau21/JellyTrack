@@ -25,6 +25,7 @@ use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{any, get};
+use jellytrack_core::requestip::PeerInfo;
 use tower_http::timeout::RequestBodyTimeoutLayer;
 use tracing::{error, info};
 
@@ -91,14 +92,18 @@ pub fn build_router(state: AppState) -> Router {
 async fn access_log_middleware(request: Request, next: Next) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    let remote_addr = request
+        .extensions()
+        .get::<PeerInfo>()
+        .map_or_default(|peer| peer.remote_addr.clone());
     let started = Instant::now();
     let response = next.run(request).await;
     let status = response.status().as_u16();
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if response.status().is_server_error() {
-        error!(%method, path, status, duration_ms, "request failed");
+        error!(%method, path, status, remote_addr, duration_ms, "request failed");
     } else {
-        info!(%method, path, status, duration_ms, "request");
+        info!(%method, path, status, remote_addr, duration_ms, "request");
     }
     response
 }
@@ -126,7 +131,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn health_endpoint_matches_go_contract() {
+    async fn health_endpoint_answers_only_its_status() {
         let request = Request::builder()
             .method(Method::GET)
             .uri("/api/health")

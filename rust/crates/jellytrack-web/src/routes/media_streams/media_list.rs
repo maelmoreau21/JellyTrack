@@ -1,6 +1,4 @@
 //! Media listing, server options, and global search handlers.
-//!
-//! Mirrors Go's `internal/api/media_handlers.go` (`mediaServerOptions`, `mediaList`, `search`).
 
 use axum::Extension;
 use axum::extract::State;
@@ -9,6 +7,7 @@ use axum::response::Response;
 use jellytrack_auth::Principal;
 use jellytrack_db::{Database, contains_fold, contains_pattern, list_text};
 use serde_json::{Map, Value, json};
+use tracing::error;
 
 use crate::filters::get_server_scope;
 use crate::library_access::library_access_clause;
@@ -178,7 +177,8 @@ fn sort_order_sql(sort_by: &str) -> String {
 }
 
 async fn read_show_library_badges(db: &Database) -> bool {
-    let sql = r#"SELECT "resolutionThresholds" FROM "GlobalSettings" WHERE "id"='global'"#;
+    let sql =
+        r#"SELECT CAST("resolutionThresholds" AS TEXT) FROM "GlobalSettings" WHERE "id"='global'"#;
     let raw: Option<Option<String>> = match db {
         Database::Sqlite(pool) => sqlx::query_scalar(sql).fetch_optional(pool).await.ok(),
         Database::Postgres(pool) => sqlx::query_scalar(sql).fetch_optional(pool).await.ok(),
@@ -235,8 +235,12 @@ pub async fn search(
             }
         });
 
-    let Ok(media_rows) = media_res else {
-        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Recherche impossible.");
+    let media_rows = match media_res {
+        Ok(rows) => rows,
+        Err(err) => {
+            error!(error = %err, "search media failed");
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Recherche impossible.");
+        }
     };
     let media_list: Vec<Value> = media_rows
         .into_iter()

@@ -1,13 +1,14 @@
 //! Database opening, connection pool tuning, SQLite PRAGMAs, PostgreSQL TLS
 //! policy checks, and SQLite planner optimization.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
 use jellytrack_core::config::{Config, DatabaseDriver};
 use jellytrack_core::pqtls;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions, PgSslMode};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Connection as _, Executor as _, PgPool, SqlitePool};
 use url::Url;
@@ -17,11 +18,11 @@ use crate::migrations;
 use crate::pool::Database;
 use crate::postgres_tls;
 
-/// Maximum SQLite pool connections (matches Go `SetMaxOpenConns(4)`).
+/// Maximum SQLite pool connections.
 pub const SQLITE_MAX_CONNECTIONS: u32 = 4;
-/// SQLite `busy_timeout` in milliseconds (matches Go `busy_timeout(5000)`).
+/// SQLite `busy_timeout` in milliseconds.
 pub const SQLITE_BUSY_TIMEOUT_MS: u64 = 5_000;
-/// SQLite `mmap_size` in bytes (1 GiB, matches Go `mmap_size(1073741824)`).
+/// SQLite `mmap_size` in bytes (1 GiB): reads go through the OS page cache.
 pub const SQLITE_MMAP_SIZE_BYTES: &str = "1073741824";
 /// SQLite `cache_size` PRAGMA: 8 MiB per connection. Reads already come from the
 /// memory-mapped file, so a larger private cache only costs RAM.
@@ -31,18 +32,21 @@ pub const SQLITE_TEMP_STORE_PRAGMA: &str = "MEMORY";
 /// Prepared statement cache capacity per SQLite connection.
 pub const SQLITE_STATEMENT_CACHE_CAPACITY: usize = 256;
 
-/// Maximum PostgreSQL pool connections (matches Go `SetMaxOpenConns(5)`).
+/// Maximum PostgreSQL pool connections.
 pub const POSTGRES_MAX_CONNECTIONS: u32 = 5;
-/// Minimum/idle PostgreSQL pool connections (matches Go `SetMaxIdleConns(2)`).
+/// PostgreSQL connections kept open while idle.
 pub const POSTGRES_MIN_CONNECTIONS: u32 = 2;
-/// Maximum PostgreSQL connection lifetime (matches Go `5 * time.Minute`).
+/// Maximum PostgreSQL connection lifetime.
 pub const POSTGRES_MAX_LIFETIME: Duration = Duration::from_mins(5);
 
 /// Idle time after which a pooled PostgreSQL connection is checked before use.
 const POSTGRES_IDLE_CHECK: Duration = Duration::from_secs(1);
 
-/// Connectivity check timeout (matches Go `10 * time.Second`).
+/// Connectivity check timeout.
 pub const PING_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a query waits for a free connection. The pools are small: on a slow
+/// machine a queue of statistics takes longer than [`PING_TIMEOUT`].
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Opens, pings, migrates, and optimizes the database configured in `cfg`.
 pub async fn open_database(cfg: &Config) -> DbResult<Database> {
@@ -133,20 +137,29 @@ pub fn sqlite_connect_options(path: &Path) -> SqliteConnectOptions {
         .statement_cache_capacity(SQLITE_STATEMENT_CACHE_CAPACITY)
 }
 
+/// Creates a missing directory for a database, closed to other system users: it
+/// holds the servers' API keys.
+pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o750);
+    builder.create(path)
+}
+
 /// Opens a SQLite connection pool without running migrations or `optimize()`.
 pub(crate) async fn open_sqlite_pool(path: &Path, max_connections: u32) -> DbResult<SqlitePool> {
     if path != Path::new(":memory:")
         && let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent)
-            .map_err(|err| DbError::io("create database directory", err))?;
+        create_private_dir(parent).map_err(|err| DbError::io("create database directory", err))?;
     }
 
     let options = sqlite_connect_options(path);
     SqlitePoolOptions::new()
         .max_connections(max_connections)
-        .acquire_timeout(PING_TIMEOUT)
+        .acquire_timeout(ACQUIRE_TIMEOUT)
         // A local file needs no liveness check, and recycling a connection would
         // throw away its page and prepared-statement caches.
         .test_before_acquire(false)
@@ -157,21 +170,52 @@ pub(crate) async fn open_sqlite_pool(path: &Path, max_connections: u32) -> DbRes
         .map_err(|err| DbError::operation("open sqlite database", err))
 }
 
-/// Builds PostgreSQL connect options with `timezone=UTC` and warns when `sslmode`
-/// permits plaintext, matching Go's `internal/database/postgres_tls.go`.
+/// Builds PostgreSQL connect options and warns when `sslmode` permits plaintext.
+///
+/// `sqlx` always asks for a UTC session. SQLite stores UTC text, so dates and hours
+/// are then identical on both databases whatever the server time zone.
 pub fn postgres_connect_options(dsn: &str) -> DbResult<PgConnectOptions> {
-    let options = PgConnectOptions::from_str(dsn)
-        .map_err(|err| DbError::operation("parse PostgreSQL connection URL", err))?;
+    let dsn = forward_search_path(dsn);
+    let mut options = PgConnectOptions::from_str(&dsn)
+        .map_err(|err| DbError::operation("parse PostgreSQL connection URL", err))?
+        // PgBouncer refuses connections that set a parameter it does not track.
+        .extra_float_digits(None);
 
-    if postgres_dsn_allows_plaintext(dsn) {
+    // As in libpq, giving a root certificate asks for its verification: `sqlx` would
+    // ignore the certificate and accept any server.
+    if matches!(options.get_ssl_mode(), PgSslMode::Require)
+        && (dsn_parameter(&dsn, "sslrootcert").is_some()
+            || std::env::var_os("PGSSLROOTCERT").is_some())
+    {
+        options = options.ssl_mode(PgSslMode::VerifyCa);
+    }
+
+    if postgres_dsn_allows_plaintext(&dsn) {
         tracing::warn!(
             "PostgreSQL connection may be unencrypted; use sslmode=verify-full for a remote database"
         );
     }
+    Ok(options)
+}
 
-    // SQLite stores UTC text. Reading and casting timestamps in UTC on
-    // PostgreSQL gives identical dates and hours regardless of server timezone.
-    Ok(options.options([("timezone", "UTC")]))
+/// Turns `?search_path=x` into a session option. `sqlx` ignores that parameter, and
+/// JellyTrack would then create an empty database in the default schema.
+fn forward_search_path(dsn: &str) -> Cow<'_, str> {
+    let Ok(mut url) = Url::parse(dsn) else {
+        return Cow::Borrowed(dsn);
+    };
+    if dsn_parameter(dsn, "search_path").is_none() {
+        return Cow::Borrowed(dsn);
+    }
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(key, value)| match &*key {
+            "search_path" => ("options[search_path]".to_owned(), value.into_owned()),
+            _ => (key.into_owned(), value.into_owned()),
+        })
+        .collect();
+    url.query_pairs_mut().clear().extend_pairs(pairs);
+    Cow::Owned(url.into())
 }
 
 /// Opens a PostgreSQL connection pool without running migrations.
@@ -184,11 +228,11 @@ pub(crate) async fn open_postgres_pool(
     if pqtls::strict() && !postgres_dsn_allows_plaintext(dsn) {
         postgres_tls::require_post_quantum(&options).await?;
     }
-    PgPoolOptions::new()
+    let pool = PgPoolOptions::new()
         .max_connections(max_connections)
         .min_connections(min_connections)
         .max_lifetime(POSTGRES_MAX_LIFETIME)
-        .acquire_timeout(PING_TIMEOUT)
+        .acquire_timeout(ACQUIRE_TIMEOUT)
         // Checking every checkout costs one round trip per query; only connections
         // that sat idle can have been closed by the server or the network.
         .test_before_acquire(false)
@@ -200,41 +244,48 @@ pub(crate) async fn open_postgres_pool(
                 Ok(true)
             })
         })
-        .connect_with(options)
-        .await
-        .map_err(|err| DbError::operation("open PostgreSQL database", err))
+        .connect_with(options.clone());
+    match tokio::time::timeout(PING_TIMEOUT, pool).await {
+        Ok(Ok(pool)) => Ok(pool),
+        Ok(Err(sqlx::Error::PoolTimedOut)) | Err(_) => Err(refusal_reason(&options).await),
+        Ok(Err(err)) => Err(err),
+    }
+    .map_err(|err| DbError::operation("open PostgreSQL database", err))
+}
+
+/// The pool retries while the server starts, then only reports a timeout. One direct
+/// attempt tells the operator why: connection refused, database starting up...
+async fn refusal_reason(options: &PgConnectOptions) -> sqlx::Error {
+    match tokio::time::timeout(PING_TIMEOUT, PgConnection::connect_with(options)).await {
+        Ok(Err(reason)) => reason,
+        Ok(Ok(_)) | Err(_) => sqlx::Error::PoolTimedOut,
+    }
 }
 
 /// Returns `true` when a PostgreSQL DSN permits an unencrypted connection
 /// (`sslmode=disable`, `allow`, `prefer`, or omitted — since libpq defaults to
 /// `prefer`).
 pub fn postgres_dsn_allows_plaintext(dsn: &str) -> bool {
-    let mode = extract_sslmode(dsn);
+    let mode = dsn_parameter(dsn, "sslmode");
     !matches!(
         mode.as_deref().map(str::to_ascii_lowercase).as_deref(),
         Some("require" | "verify-ca" | "verify-full")
     )
 }
 
-fn extract_sslmode(dsn: &str) -> Option<String> {
+fn dsn_parameter(dsn: &str, name: &str) -> Option<String> {
     if let Ok(parsed) = Url::parse(dsn) {
-        for (key, value) in parsed.query_pairs() {
-            if key.eq_ignore_ascii_case("sslmode") {
-                return Some(value.into_owned());
-            }
-        }
-        return None;
+        return parsed
+            .query_pairs()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.into_owned());
     }
 
-    // Fallback for libpq keyword/value DSN strings (e.g. "host=localhost sslmode=require").
-    for token in dsn.split_whitespace() {
-        if let Some((key, value)) = token.split_once('=')
-            && key.eq_ignore_ascii_case("sslmode")
-        {
-            return Some(value.trim_matches('\'').to_owned());
-        }
-    }
-    None
+    // libpq keyword/value DSN strings (e.g. "host=localhost sslmode=require").
+    dsn.split_whitespace()
+        .filter_map(|token| token.split_once('='))
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.trim_matches('\'').to_owned())
 }
 
 /// Verifies connectivity to the database with a 10-second timeout.
@@ -319,5 +370,87 @@ mod tests {
             .is_ok()
         );
         assert!(postgres_connect_options("not-a-valid-dsn://::://").is_err());
+    }
+
+    #[test]
+    fn a_root_certificate_is_verified_even_with_sslmode_require() {
+        let base = "postgres://user@db.example/jellytrack?sslmode=require";
+        let options = postgres_connect_options(base).unwrap();
+        assert!(matches!(options.get_ssl_mode(), PgSslMode::Require));
+        let options = postgres_connect_options(&format!("{base}&sslrootcert=/ca.pem")).unwrap();
+        assert!(matches!(options.get_ssl_mode(), PgSslMode::VerifyCa));
+    }
+
+    #[test]
+    fn search_path_becomes_a_session_option_and_keeps_the_rest() {
+        let options = postgres_connect_options(
+            "postgres://us%40er:p%2Fw@localhost/db?sslmode=disable&search_path=track",
+        )
+        .unwrap();
+        assert_eq!(options.get_username(), "us@er");
+        assert_eq!(options.get_options(), Some("-c search_path=track"));
+        assert!(matches!(options.get_ssl_mode(), PgSslMode::Disable));
+    }
+
+    /// PgBouncer closes connections whose startup packet holds any other parameter.
+    #[tokio::test]
+    async fn startup_only_sends_parameters_pgbouncer_accepts() {
+        use tokio::io::AsyncReadExt as _;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let length = stream.read_u32().await.unwrap();
+            let mut packet = vec![0; length as usize - 4];
+            stream.read_exact(&mut packet).await.unwrap();
+            // Protocol version, then `name\0value\0` pairs and a final `\0`.
+            String::from_utf8(packet[4..].to_vec()).unwrap()
+        });
+        let dsn = format!("postgres://user@127.0.0.1:{port}/db?sslmode=disable");
+        let options = postgres_connect_options(&dsn).unwrap();
+        assert!(PgConnection::connect_with(&options).await.is_err());
+
+        let packet = server.await.unwrap();
+        let mut names: Vec<&str> = packet
+            .trim_end_matches('\0')
+            .split('\0')
+            .step_by(2)
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "DateStyle",
+                "TimeZone",
+                "client_encoding",
+                "database",
+                "user"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_server_is_reported_with_its_reason() {
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let dsn = format!("postgres://user@127.0.0.1:{port}/db?sslmode=disable");
+        let options = postgres_connect_options(&dsn).unwrap();
+        let reason = refusal_reason(&options).await;
+        assert!(matches!(reason, sqlx::Error::Io(_)), "{reason}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_database_directory_is_closed_to_other_users() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("a/b");
+        create_private_dir(&directory).unwrap();
+        let mode = std::fs::metadata(&directory).unwrap().permissions().mode();
+        assert_eq!(mode & 0o007, 0);
     }
 }

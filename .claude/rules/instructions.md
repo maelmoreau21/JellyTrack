@@ -2,8 +2,7 @@
 description: "Instructions and memory for AI agents - JellyTrack"
 paths:
   - "."
-  - "cmd/**/*.go"
-  - "internal/**/*.go"
+  - "rust/**/*.rs"
   - "web/**/*"
 ---
 
@@ -13,7 +12,7 @@ Read this document before changing the project.
 
 - The Jellyfin companion plugin is required. JellyTrack does not collect useful data without it.
 - Docker Compose is the canonical install mode.
-- Go is the application runtime. Node/npm are build and QA dependencies for the embedded SvelteKit frontend.
+- Rust is the application runtime. Node/npm are build and QA dependencies for the embedded SvelteKit frontend.
 - Do not commit, push, create branches, or merge without an explicit user request.
 - `.env.example` contains placeholders only. Never add real secrets.
 
@@ -21,25 +20,24 @@ Read this document before changing the project.
 
 `frontend` owns the SvelteKit 3 / Svelte 5 / TypeScript sources (see
 `frontend/README.md`). `npm run build` produces `frontend/build` and installs
-`web/svelte`, which Go embeds. All three Dockerfiles build this frontend before
-Go. Some pages keep their JavaScript controllers as compiled modules; do not
-claim every template is native Svelte. Preserve API contracts, permissions,
+`web/svelte`, which the server embeds. The Dockerfile builds this frontend before
+the server. Every page is a Svelte component. Preserve API contracts, permissions,
 multi-server identity and data. Use the versions locked in
 `frontend/package-lock.json`; do not force incompatible peer versions.
 
 ## Canonical Stack
 
-- Language: Go 1.27+ (see `go.mod`)
-- Server: Standard library `net/http` with `embed.FS`
-- Frontend: SvelteKit 3 / Svelte 5 / TypeScript 7, compiled page controllers, CSS and Chart.js 4.6; Go embeds `web/svelte`.
-- Database: Dual driver support - PostgreSQL (`jackc/pgx/v5`) and SQLite (`modernc.org/sqlite`)
+- Language: stable Rust, edition 2024 (`rust/`, see `rust/ARCHITECTURE.md`)
+- Server: Axum; the interface and the migrations are embedded with `include_dir`
+- Frontend: SvelteKit 3 / Svelte 5 / TypeScript 7, CSS and Chart.js 4.6.
+- Database: Dual driver support - PostgreSQL and SQLite through SQLx
 - Schema Migrations: Embedded SQL scripts in `migrations/`
 - Auth: Custom session management, local admin bcrypt authentication, and OIDC Single Sign-On with PKCE
-- Task Scheduler: Internal Go background runner (`internal/scheduler`)
+- Task Scheduler: background runner in `jellytrack-cli` (`src/scheduler`)
 
 ## Plugin Event Rules
 
-Source of truth: `internal/plugin/events.go`.
+Source of truth: `rust/crates/jellytrack-plugin/src/events/`.
 
 - Canonical download event: `MediaDownloaded`.
 - Accepted download aliases: `ItemDownloaded`, `DownloadCompleted`.
@@ -51,6 +49,6 @@ Source of truth: `internal/plugin/events.go`.
 ## Quality Gate
 
 Before finalization when code changed:
-1. Run `go test ./...`
-2. Run `go vet ./...`
-3. Run `go build ./...`
+1. Run `cargo fmt --manifest-path rust/Cargo.toml --check`
+2. Run `cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings`
+3. Run `cargo test --manifest-path rust/Cargo.toml --workspace`

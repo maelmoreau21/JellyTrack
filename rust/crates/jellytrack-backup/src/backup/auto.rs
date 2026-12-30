@@ -315,7 +315,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn valid_auto_backup_filenames_match_go_regex() {
+    fn only_auto_backup_filenames_are_accepted() {
         assert!(is_valid_auto_backup_filename(
             "JellyTrack-auto-2026-01-15_03-30-00.zip"
         ));

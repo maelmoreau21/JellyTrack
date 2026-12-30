@@ -1,14 +1,10 @@
 //! Dynamic scheduler planning and timezone-aware due checks.
-//!
-//! Mirrors Go's `internal/scheduler/planning.go`.
-
-use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use jellytrack_core::config::location_name;
 use jellytrack_db::Database;
-use serde::Deserialize;
+use serde_json::Value;
 
 use super::SchedulerConfig;
 
@@ -40,13 +36,10 @@ impl Planning {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct StoredThresholds {
-    #[serde(rename = "schedulerIntervals", default)]
-    intervals: HashMap<String, i32>,
-}
-
 /// Reads dynamic scheduler overrides from `GlobalSettings` so saved settings apply without restart.
+///
+/// An interval that is missing, invalid or out of range keeps its default: one bad value
+/// must not stop every job, backups included.
 pub async fn read_planning(db: &Database, base: &SchedulerConfig) -> Result<Planning, String> {
     let mut plan = Planning::from_config(base.clone());
     let sql = r#"SELECT CAST("resolutionThresholds" AS TEXT), "syncCronHour", "syncCronMinute", "backupCronHour", "backupCronMinute" FROM "GlobalSettings" WHERE "id"='global'"#;
@@ -71,8 +64,12 @@ pub async fn read_planning(db: &Database, base: &SchedulerConfig) -> Result<Plan
     plan.backup_minute = backup_minute;
 
     if let Some(raw) = raw_thresholds.filter(|s| !s.trim().is_empty()) {
-        let parsed: StoredThresholds = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        for (key, value) in parsed.intervals {
+        let stored: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let intervals = stored["schedulerIntervals"].as_object();
+        for (key, value) in intervals.into_iter().flatten() {
+            let Some(value) = value.as_i64().and_then(|hours| i32::try_from(hours).ok()) else {
+                continue;
+            };
             match key.as_str() {
                 "recentSyncEveryHours" if (1..=168).contains(&value) => {
                     plan.config.recent_sync_every_hours = value;
@@ -105,8 +102,8 @@ pub fn configured_tz() -> Tz {
 
 /// Evaluates whether a named scheduled job is due at `now_utc` in timezone `tz`.
 ///
-/// Mirrors Go's `planningDue(now, name, p, fallback)` including continuous
-/// calendar day counting across month boundaries and the 12h fallback.
+/// Days are counted continuously, so "every N days" keeps its rhythm across month ends.
+/// An interval above 24 hours that is not a whole number of days runs every 12 hours.
 pub fn planning_due(
     now_utc: DateTime<Utc>,
     tz: Tz,
@@ -241,6 +238,39 @@ mod tests {
             &next,
             24
         ));
+    }
+
+    #[tokio::test]
+    async fn an_invalid_interval_keeps_its_default_without_stopping_the_scheduler() {
+        let test_db = TestDatabase::sqlite_memory().await.unwrap();
+        let pool = test_db.db().as_sqlite().unwrap();
+        sqlx::query(r#"INSERT INTO "GlobalSettings"("id") VALUES('global')"#)
+            .execute(pool)
+            .await
+            .unwrap();
+        for (stored, backup_hours) in [
+            ("null", 24),
+            (r#"{"schedulerIntervals":null}"#, 24),
+            (
+                r#"{"schedulerIntervals":{"recentSyncEveryHours":null,"backupEveryHours":12}}"#,
+                12,
+            ),
+            (
+                r#"{"schedulerIntervals":{"recentSyncEveryHours":99999999999,"backupEveryHours":999}}"#,
+                24,
+            ),
+        ] {
+            sqlx::query(r#"UPDATE "GlobalSettings" SET "resolutionThresholds"=?"#)
+                .bind(stored)
+                .execute(pool)
+                .await
+                .unwrap();
+            let plan = read_planning(test_db.db(), &SchedulerConfig::default())
+                .await
+                .unwrap();
+            assert_eq!(plan.config.recent_sync_every_hours, 6, "{stored}");
+            assert_eq!(plan.config.backup_every_hours, backup_hours, "{stored}");
+        }
     }
 
     #[test]

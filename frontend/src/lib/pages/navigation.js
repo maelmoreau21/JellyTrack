@@ -1,4 +1,4 @@
-/* Historical main navigation, rendered without a framework. */
+/* Navigation icons and access to the Sidebar component. */
 (function () {
   'use strict';
   // SVG paths from the Lucide icons used by main. License: lucide-LICENSE.txt.
@@ -65,14 +65,10 @@
   };
   const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.film}</svg>`;
   const logo = '<svg viewBox="18 23 64 69" aria-hidden="true"><defs><linearGradient id="nav-jelly-gradient" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#AA5CC3"/><stop offset="100%" stop-color="#00A4DC"/></linearGradient><mask id="nav-jelly-mask"><rect width="100" height="100" fill="white"/><circle cx="50" cy="39" r="10" fill="black"/></mask></defs><path d="M20 55A30 30 0 0 1 80 55Z" fill="url(#nav-jelly-gradient)" mask="url(#nav-jelly-mask)"/><polygon points="46,32 46,46 58,39" fill="#00A4DC"/><g fill="url(#nav-jelly-gradient)"><rect x="30" y="60" width="8" height="20" rx="4"/><rect x="46" y="60" width="8" height="30" rx="4"/><rect x="62" y="60" width="8" height="15" rx="4"/></g></svg>';
-  const locales = [['fr','Français','🇫🇷'],['en','English','🇬🇧'],['de','Deutsch','🇩🇪'],['es','Español','🇪🇸'],['it','Italiano','🇮🇹'],['nl','Nederlands','🇳🇱'],['pl','Polski','🇵🇱'],['pt-BR','Português (BR)','🇧🇷'],['ru','Русский','🇷🇺'],['zh','中文','🇨🇳']];
-  let config;
-  let searchGeneration = 0;
-  const nav = window.JellyTrackNavigation = {
+  window.JellyTrackNavigation = {
     icon,
     controller: null,
-    init(options) {
-      config = options;
+    init(config) {
       this.controller = window.JellyTrackUI.sidebar(document.getElementById('app-sidebar'), config, icon, logo);
     },
     render() { this.controller.render(); },
@@ -83,43 +79,6 @@
     openSearch() { this.controller.openSearch(); },
     closeSearch(clear) { this.controller.closeSearch(clear); },
     search() { return this.controller.search(); },
-    settingsTabs(path) {
-      const tabs=[['jellyfin','jellyfinTitle','server'],['plugin/security','authSecurity','shield'],['media','mediaSettings','media'],['scheduler','taskScheduler','calendar'],['dataBackups','dataBackups','database'],['notifications','notifications','bell']];
-      return '<nav class="historical-settings-tabs" aria-label="'+config.escape(config.t('nav.settings'))+'">'+tabs.map(([route,key,img])=>{
-        const href='/settings/'+route;
-        const active=route==='jellyfin'?['/settings','/settings/jellyfin','/settings/plugin'].includes(path):path.startsWith(href);
-        return `<a data-link href="${href}" class="${active?'active':''}" ${active?'aria-current="page"':''}>${icon(img)}<span>${config.escape(config.t('settings.'+key))}</span></a>`;
-      }).join('')+'</nav>';
-    },
-    mediaTabs(active) {
-      const tabs=[['all','allMedia','film','media'],['popular','popularTab','trophy','popular']];
-      if (config.user()?.isAdmin) tabs.push(['analysis','deepAnalysisTitle','chart','analysis']);
-      tabs.push(['collections','libraries','layers','collections']);
-      return '<nav class="historical-settings-tabs" aria-label="'+config.escape(config.t('nav.library'))+'">'+tabs.map(([route,key,img,value])=>`<a data-link href="/media/${route}" class="${active===value?'active':''}" ${active===value?'aria-current="page"':''}>${icon(img)}<span>${config.escape(config.t('media.'+key))}</span></a>`).join('')+'</nav>';
-    },
-    schedulerWrapped(container, settings) {
-      const e=config.escape,t=config.t;
-      const form=document.createElement('form');
-      form.className='card historical-wrapped-settings';
-      form.innerHTML=`<h2 class="card-title">${icon('sparkles')}${e(t('settings.wrappedPeriod'))}</h2><p>${e(t('settings.wrappedPeriodDesc'))}</p>
-      <label><input type="checkbox" name="wrappedPeriodEnabled" ${settings.wrappedPeriodEnabled!==false?'checked':''}> ${e(t('settings.autoAvailability'))}</label>
-      <div class="wrapped-period-fields">${['Start','End'].map((position)=>`<fieldset><legend>${e(t('settings.wrapped'+position))}</legend><label>${e(t('settings.month'))}<input class="form-input" type="number" name="wrapped${position}Month" min="1" max="12" value="${Number(settings['wrapped'+position+'Month'])||(position==='Start'?12:1)}" required></label><label>${e(t('settings.day'))}<input class="form-input" type="number" name="wrapped${position}Day" min="1" max="31" value="${Number(settings['wrapped'+position+'Day'])||(position==='Start'?1:31)}" required></label></fieldset>`).join('')}</div>
-      <label><input type="checkbox" name="wrappedVisible" ${settings.wrappedVisible!==false?'checked':''}> ${e(t('settings.wrappedVisibilityLabel'))}</label>
-      <button type="submit" class="btn btn-primary">${e(t('common.save'))}</button><p role="status"></p>`;
-      const visibility=form.elements.namedItem('wrappedPeriodEnabled');
-      const period=form.querySelector('.wrapped-period-fields');
-      const refresh=()=>{period.hidden=!visibility.checked;}; refresh(); visibility.addEventListener('change',refresh);
-      form.addEventListener('submit',async event=>{
-        event.preventDefault(); const button=form.querySelector('[type=submit]'); button.disabled=true;
-        const body={};
-        ['wrappedVisible','wrappedPeriodEnabled'].forEach(key=>{body[key]=form.elements.namedItem(key).checked;});
-        ['wrappedStartMonth','wrappedStartDay','wrappedEndMonth','wrappedEndDay'].forEach(key=>{body[key]=Number(form.elements.namedItem(key).value);});
-        try { await config.postJSON('/api/settings',body); await config.refreshContext(); this.render(); form.querySelector('[role=status]').textContent=t('settings.savedSuccess'); }
-        catch(error) { form.querySelector('[role=status]').textContent=error.message; }
-        finally {button.disabled=false;}
-      });
-      container.firstElementChild.appendChild(form);
-    },
   };
 })();
 

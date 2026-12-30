@@ -139,7 +139,7 @@ where
 
 /// Returns `true` if `ip` must never be dialed for an upstream server request.
 ///
-/// Mirrors Go's `unsafeServerIP`: blocks unspecified, multicast, link-local
+/// Blocks unspecified, multicast, link-local
 /// unicast/multicast, and cloud metadata addresses (including IPv4-mapped IPv6).
 pub fn is_unsafe_server_ip(ip: IpAddr) -> bool {
     let ip = unmap_ip(ip);
@@ -169,7 +169,7 @@ pub fn is_private_or_loopback(ip: IpAddr) -> bool {
 }
 
 /// Validates a resolved upstream host and IP set before connecting, enforcing
-/// SSRF protections and `REQUIRE_TLS_UPSTREAM` (matching Go's `safeServerDial`).
+/// SSRF protections and `REQUIRE_TLS_UPSTREAM`.
 pub fn validate_upstream_target(
     host: &str,
     resolved_ips: &[IpAddr],

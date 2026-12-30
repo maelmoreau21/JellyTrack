@@ -163,7 +163,7 @@ pub struct DashboardBreakdown {
     pub books_hours: f64,
 }
 
-/// Comprehensive dashboard dataset matching Go's `FullDashboardResult`.
+/// Comprehensive dashboard dataset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FullDashboardResult {

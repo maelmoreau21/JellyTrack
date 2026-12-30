@@ -1,6 +1,4 @@
 //! HTTP handler for `GET /api/users` (admin-only paginated user directory).
-//!
-//! Mirrors Go's `internal/api/user_handlers.go` (`listUsers`).
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};

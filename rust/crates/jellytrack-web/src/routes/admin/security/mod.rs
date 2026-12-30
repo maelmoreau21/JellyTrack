@@ -1,9 +1,5 @@
 //! Security overview, paginated audit log, smart threshold settings, and
 //! authentication session policy routes.
-//!
-//! Mirrors Go's `securityOverview`, `securityAudit`, `getSmartSettings`,
-//! `updateSmartSettings`, `getSessionPolicy`, and `updateSessionPolicy` in
-//! `internal/api/admin_handlers.go` plus DB queries from `internal/security/security.go`.
 
 mod policy;
 

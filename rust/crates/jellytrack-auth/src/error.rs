@@ -63,6 +63,10 @@ pub enum AuthError {
     #[error("a Jellyfin server did not return its accounts")]
     ServerUnreachable,
 
+    /// A Jellyfin server refused or failed a request.
+    #[error(transparent)]
+    Jellyfin(#[from] jellytrack_jellyfin::JellyfinError),
+
     /// Requested server is not allowed for authentication.
     #[error("authentication via this server is not allowed")]
     ServerNotAllowed,

@@ -9,7 +9,7 @@ use sqlx::{Sqlite, Transaction};
 use crate::error::{BackupError, BackupResult};
 use crate::legacy::{
     bool_val, int_val, json_col, null_float_val, null_int_val, null_string_val, object_rows,
-    string_val,
+    string_val, time_text,
 };
 use crate::settings::restore_global_settings_sqlite;
 use crate::snapshot::CLEAR_TABLES_ORDER;
@@ -38,8 +38,8 @@ pub(super) async fn insert_legacy(
         if id.is_empty() {
             continue;
         }
-        let created_at = string_val(row, "createdAt", &now);
-        let updated_at = string_val(row, "updatedAt", &created_at);
+        let created_at = time_text(row, "createdAt").unwrap_or_else(|| now.clone());
+        let updated_at = time_text(row, "updatedAt").unwrap_or_else(|| created_at.clone());
         sqlx::query(
             r#"INSERT INTO "Server" ("id","jellyfinServerId","name","url","jellyfinApiKey","allowAuthFallback","isActive","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?)"#,
         )
@@ -63,8 +63,8 @@ pub(super) async fn insert_legacy(
         if id.is_empty() || sid.is_empty() {
             continue;
         }
-        let created_at = string_val(row, "createdAt", &now);
-        let updated_at = string_val(row, "updatedAt", &created_at);
+        let created_at = time_text(row, "createdAt").unwrap_or_else(|| now.clone());
+        let updated_at = time_text(row, "updatedAt").unwrap_or_else(|| created_at.clone());
         sqlx::query(
             r#"INSERT INTO "User" ("id","serverId","jellyfinUserId","username","isActive","lastActive","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?)"#,
         )
@@ -73,7 +73,7 @@ pub(super) async fn insert_legacy(
         .bind(string_val(row, "jellyfinUserId", &id))
         .bind(string_val(row, "username", "User"))
         .bind(i64::from(bool_val(row, "isActive", true)))
-        .bind(null_string_val(row, "lastActive"))
+        .bind(time_text(row, "lastActive"))
         .bind(&created_at)
         .bind(&updated_at)
         .execute(&mut **tx)
@@ -87,8 +87,8 @@ pub(super) async fn insert_legacy(
         if id.is_empty() || sid.is_empty() {
             continue;
         }
-        let created_at = string_val(row, "createdAt", &now);
-        let updated_at = string_val(row, "updatedAt", &created_at);
+        let created_at = time_text(row, "createdAt").unwrap_or_else(|| now.clone());
+        let updated_at = time_text(row, "updatedAt").unwrap_or_else(|| created_at.clone());
         sqlx::query(
             r#"INSERT INTO "Media" ("id","serverId","jellyfinMediaId","title","type","collectionType","libraryName","genres","resolution","durationMs","size","directors","actors","studios","parentId","artist","dateAdded","createdAt","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"#,
         )
@@ -108,7 +108,7 @@ pub(super) async fn insert_legacy(
         .bind(json_col(row, "studios", "[]"))
         .bind(null_string_val(row, "parentId"))
         .bind(null_string_val(row, "artist"))
-        .bind(null_string_val(row, "dateAdded"))
+        .bind(time_text(row, "dateAdded"))
         .bind(&created_at)
         .bind(&updated_at)
         .execute(&mut **tx)
@@ -139,8 +139,8 @@ pub(super) async fn insert_legacy(
         .bind(null_string_val(row, "country"))
         .bind(null_string_val(row, "city"))
         .bind(int_val(row, "durationWatched", 0))
-        .bind(string_val(row, "startedAt", &now))
-        .bind(null_string_val(row, "endedAt"))
+        .bind(time_text(row, "startedAt").unwrap_or_else(|| now.clone()))
+        .bind(time_text(row, "endedAt"))
         .bind(null_string_val(row, "audioLanguage"))
         .bind(null_string_val(row, "audioCodec"))
         .bind(null_string_val(row, "subtitleLanguage"))
@@ -174,7 +174,7 @@ pub(super) async fn insert_legacy(
         .bind(string_val(row, "eventType", "progress"))
         .bind(int_val(row, "positionMs", 0))
         .bind(null_string_val(row, "metadata"))
-        .bind(string_val(row, "createdAt", &now))
+        .bind(time_text(row, "createdAt").unwrap_or_else(|| now.clone()))
         .execute(&mut **tx)
         .await
         .map_err(|err| BackupError::sqlx(format!("insert telemetry {id}"), err))?;
@@ -199,7 +199,7 @@ pub(super) async fn insert_legacy(
         .bind(int_val(row, "directPlays", 0))
         .bind(int_val(row, "transcodes", 0))
         .bind(int_val(row, "uniqueMedia", 0))
-        .bind(string_val(row, "updatedAt", &now))
+        .bind(time_text(row, "updatedAt").unwrap_or_else(|| now.clone()))
         .execute(&mut **tx)
         .await
         .map_err(|err| BackupError::sqlx(format!("insert daily stats {id}"), err))?;
@@ -221,7 +221,7 @@ pub(super) async fn insert_legacy(
         .bind(null_string_val(row, "target"))
         .bind(null_string_val(row, "ipAddress"))
         .bind(json_col(row, "details", "{}"))
-        .bind(string_val(row, "createdAt", &now))
+        .bind(time_text(row, "createdAt").unwrap_or_else(|| now.clone()))
         .execute(&mut **tx)
         .await
         .map_err(|err| BackupError::sqlx(format!("insert audit log {id}"), err))?;
@@ -237,7 +237,7 @@ pub(super) async fn insert_legacy(
         )
         .bind(string_val(row, "accountId", ""))
         .bind(string_val(row, "personId", ""))
-        .bind(string_val(row, "createdAt", &now))
+        .bind(time_text(row, "createdAt").unwrap_or_else(|| now.clone()))
         .execute(&mut **tx)
         .await
         .map_err(|err| BackupError::sqlx("restore account association", err))?;

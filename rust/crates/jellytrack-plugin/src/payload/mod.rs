@@ -1,6 +1,5 @@
 //! Incoming Jellyfin plugin event payloads, strict structural validation,
-//! and flexible field extraction matching Go's `internal/plugin/payload.go`
-//! and `jellyfin-plugin-JellyTrack`'s JSON contracts.
+//! and flexible field extraction for `jellyfin-plugin-JellyTrack`'s JSON contracts.
 
 pub mod extract;
 pub mod validate;

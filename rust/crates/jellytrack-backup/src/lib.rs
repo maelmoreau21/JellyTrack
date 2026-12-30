@@ -4,6 +4,7 @@
 pub mod backup;
 pub mod encryption;
 pub mod error;
+pub mod history_import;
 pub mod legacy;
 pub mod settings;
 pub mod snapshot;
@@ -23,5 +24,8 @@ pub use encryption::{
     is_encrypted_backup, reencrypt_backup_bytes,
 };
 pub use error::{BackupError, BackupResult};
+pub use history_import::{
+    HistoryImportOptions, HistoryImportReport, HistorySource, import_history,
+};
 pub use settings::export_global_settings;
 pub use snapshot::SNAPSHOT_TABLES;

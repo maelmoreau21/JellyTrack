@@ -1,8 +1,6 @@
 //! Media server password authentication policy, LDAP SSO-only enforcement, and OIDC
-//! account reconciliation.
-//!
-//! Mirrors Go's `internal/auth/login_policy.go` and prepares clean extension points
-//! for future media server authentication providers (Plex / Emby).
+//! account reconciliation. [`authenticate_provider_local`] is the extension point for
+//! future media server authentication providers (Plex / Emby).
 
 mod oidc_reconcile;
 
@@ -83,8 +81,6 @@ pub fn password_provider_allowed(provider: &str, ldap_only: bool) -> bool {
 }
 
 /// Prefers the environment API key for the primary server matching `JELLYFIN_URL`.
-///
-/// Mirrors Go's `serverAPIKey`.
 pub fn server_api_key_with<F>(server_url: &str, stored: &str, get: F) -> String
 where
     F: Fn(&str) -> Option<String>,
@@ -115,7 +111,6 @@ pub struct LocalAuthFailure {
 /// Verifies Jellyfin username/password login with preflight and post-login administrative
 /// policy checks.
 ///
-/// Mirrors Go's `authenticateLocal`:
 /// 1. Enumerates `/Users` with the admin API key; metadata errors are terminal (`denied = true`).
 /// 2. Requires a unique case-insensitive username match, enabled account, and allowed provider.
 /// 3. Authenticates credentials via `POST /Users/AuthenticateByName`.
@@ -127,6 +122,7 @@ pub async fn authenticate_local(
     password: &str,
     ldap_only: bool,
 ) -> Result<AuthenticatedUser, LocalAuthFailure> {
+    let deadline = tokio::time::Instant::now() + JELLYFIN_AUTH_TIMEOUT;
     let fut = async {
         let client = JellyfinClient::new(base_url, api_key).map_err(|e| LocalAuthFailure {
             denied: true,
@@ -171,12 +167,15 @@ pub async fn authenticate_local(
             });
         }
 
-        let authed = jellyfin_authenticate(base_url, username, password)
-            .await
-            .map_err(|_| LocalAuthFailure {
+        // The account is already known to be allowed: a password check without an answer
+        // counts as a wrong password and leaves the other servers a chance.
+        let login = jellyfin_authenticate(base_url, username, password);
+        let Ok(Ok(authed)) = tokio::time::timeout_at(deadline, login).await else {
+            return Err(LocalAuthFailure {
                 denied: false,
                 error: AuthError::InvalidCredentials,
-            })?;
+            });
+        };
 
         if !same_jellyfin_id(&authed.id, &matched.id) {
             return Err(LocalAuthFailure {
@@ -212,7 +211,7 @@ pub async fn authenticate_local(
         Ok(current)
     };
 
-    tokio::time::timeout(JELLYFIN_AUTH_TIMEOUT, fut)
+    tokio::time::timeout_at(deadline, fut)
         .await
         .map_err(|_| LocalAuthFailure {
             denied: true,

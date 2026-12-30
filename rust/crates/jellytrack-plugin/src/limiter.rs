@@ -1,4 +1,4 @@
-//! Per-IP and per-key sliding-window rate limiter matching Go's `internal/plugin/limiter.go`.
+//! Per-IP and per-key fixed-window rate limiter.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

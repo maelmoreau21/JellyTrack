@@ -50,7 +50,7 @@ second provider:
 
 Keep the column names: they hold the remote identifier of whichever server owns the
 row, every table is already keyed by `"serverId"`, and renaming them would break
-existing databases, backups and the Go application.
+existing databases and backups.
 
 `jellytrack-stats` and `jellytrack-backup` do not depend on any provider crate.
 

@@ -137,7 +137,8 @@ pub async fn revoke_global_plugin_key(db: &Database) -> PluginResult<()> {
     Ok(())
 }
 
-/// Normalizes plugin telemetry settings with exact Go `settings.NormalizeTelemetry` defaults and clamps.
+/// Normalizes plugin telemetry settings: absent or invalid values take their default,
+/// numbers are rounded and clamped. The result is sent to the plugin and drives merging.
 #[allow(clippy::cast_possible_truncation)]
 pub fn normalize_telemetry(source: Option<&Map<String, Value>>) -> Map<String, Value> {
     let mut result = Map::new();

@@ -2,8 +2,6 @@
 
 //! Integration tests for `jellytrack_auth::users` (listing, lookup, duplicate
 //! detection, atomic merging, and unambiguous deletion).
-//!
-//! Mirrors Go's `internal/users/users_test.go`.
 
 use chrono::Utc;
 use jellytrack_auth::{UserError, delete_user, detect_duplicates, list_users, merge_users};

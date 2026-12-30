@@ -1,6 +1,4 @@
 //! Runtime environment configuration loading and validation.
-//!
-//! Mirrors Go's `internal/config` (`config.go`, `environment.go`, `location.go`).
 
 mod postgres;
 #[cfg(test)]
@@ -67,7 +65,7 @@ impl FromStr for DatabaseDriver {
     }
 }
 
-/// Runtime log verbosity levels matching Go `slog.Level` parsing in `config.Load()`.
+/// Runtime log verbosity levels accepted by `LOG_LEVEL`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LogLevel {
@@ -227,7 +225,7 @@ fn apply_dotenv(content: &str) {
         }
         // Setting a variable is unsafe in this edition, so dotenvy does it. It gets
         // the parsed value fully escaped: its own rules stop at the first unquoted
-        // space and expand `$NAME`, which Go's loader does not.
+        // space and expand `$NAME`, while `.env` values are taken literally here.
         let line = format!("{key}={}", quote_dotenv_value(&value));
         if value.contains('\0') || dotenvy::from_read_override(line.as_bytes()).is_err() {
             tracing::warn!(key, "ignored an invalid .env entry");
@@ -248,7 +246,8 @@ fn quote_dotenv_value(value: &str) -> String {
     quoted
 }
 
-/// Parses `.env` file contents using Go's `LoadDotEnv` line-parsing rules.
+/// Parses `.env` contents: `#` comment lines, an optional `export ` prefix and one pair
+/// of surrounding quotes. Values are literal, with no escape, expansion or end comment.
 fn parse_dotenv_entries(content: &str) -> Vec<(String, String)> {
     let mut entries = Vec::new();
     for raw_line in content.split('\n') {

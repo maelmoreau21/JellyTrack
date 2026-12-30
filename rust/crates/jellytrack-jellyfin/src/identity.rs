@@ -1,6 +1,6 @@
 //! Jellyfin server and object identity normalization.
 //!
-//! Mirrors Go's `internal/jellyfin/identity.go`: handles legacy host aliases
+//! Handles legacy host aliases
 //! (`master`, `srv:<host>`) and keeps the spelling already stored for a server's
 //! objects. UUID spellings themselves live in `jellytrack_core::identity`.
 

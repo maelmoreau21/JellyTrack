@@ -1,8 +1,7 @@
 //! SQLite unassigned media/history cleanup (`POST /api/admin/cleanup-unassigned-history`).
 //!
-//! Mirrors Go's `internal/api/unassigned_cleanup.go`: preview returns a SHA-256
-//! fingerprint token covering all eligible media, history, and telemetry rows;
-//! apply verifies the token inside a transaction, takes an encrypted `VACUUM INTO`
+//! The preview returns a SHA-256 fingerprint token covering all eligible media,
+//! history, and telemetry rows; apply verifies the token inside a transaction, takes an encrypted `VACUUM INTO`
 //! backup, and deletes descendants before parents.
 
 use std::collections::{HashMap, HashSet};

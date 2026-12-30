@@ -1,6 +1,4 @@
 //! Safe log-file retention cleanup for `LOG_DIR`.
-//!
-//! Mirrors Go's `removeExpiredLogs` in `internal/scheduler/planning.go`.
 
 use std::io;
 use std::path::Path;
@@ -71,11 +69,17 @@ mod tests {
         std::fs::write(&recent_log, b"recent").unwrap();
         std::fs::write(&data_db, b"db").unwrap();
 
-        let cutoff = SystemTime::now() + Duration::from_secs(60);
+        let month = Duration::from_hours(30 * 24);
+        let cutoff = SystemTime::now() - month;
+        for expired in [&old_log, &data_db] {
+            let file = std::fs::File::options().write(true).open(expired).unwrap();
+            file.set_modified(cutoff - Duration::from_secs(3600))
+                .unwrap();
+        }
         let removed = remove_expired_logs(dir.path(), cutoff).unwrap();
-        assert_eq!(removed, 2);
+        assert_eq!(removed, 1);
         assert!(!old_log.exists());
-        assert!(!recent_log.exists());
+        assert!(recent_log.exists());
         assert!(data_db.exists());
     }
 }

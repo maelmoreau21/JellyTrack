@@ -102,7 +102,7 @@ pub struct NetworkStats {
     pub total_transcode_duration: i64,
 }
 
-/// Hourly play method distribution with exact Go PascalCase + camelCase dual fields.
+/// Hourly play method distribution under both the PascalCase and camelCase names the interface reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkHourly {
     /// Hour label (`"00h"` .. `"23h"`).

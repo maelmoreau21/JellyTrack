@@ -1,4 +1,4 @@
-//! Health endpoint matching Go's `GET /api/health` contract.
+//! Health endpoint (`GET /api/health`), read by the container health check.
 
 use axum::http::StatusCode;
 use axum::response::Response;

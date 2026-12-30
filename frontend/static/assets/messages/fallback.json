@@ -17,7 +17,8 @@
     "backupServerActive": "Backup server active",
     "backupServerDesc": "Connected to {server}. The primary server is unavailable.",
     "collapseMenu": "Collapse sidebar",
-    "expandMenu": "Expand sidebar"
+    "expandMenu": "Expand sidebar",
+    "newsletter": "Newsletter"
   },
   "about": {
     "description": "Analytics and monitoring dashboard for your Jellyfin server. Track activity, trends and performance of your media server in real time.",
@@ -1106,7 +1107,12 @@
     "cleanupUnassignedTask": "Delete data without a library or resolution",
     "cleanupUnassignedTaskDesc": "Delete media without a library and videos without a resolution, including playback history, even when present in Jellyfin. Preview and backup before deletion. Music is excluded from the resolution criterion.",
     "cleanupUnassignedApply": "Delete these records",
-    "cleanupUnassignedConfirm": "Delete {media} media, {history} playback records and {telemetry} associated events? A backup will be created first."
+    "cleanupUnassignedConfirm": "Delete {media} media, {history} playback records and {telemetry} associated events? A backup will be created first.",
+    "newsletterAccess": "Monthly recap (newsletter)",
+    "newsletterAccessDesc": "Standard users only see their own server and libraries, without other people's names. They share one publication every 24 hours, but the published message covers the whole server.",
+    "newsletterAccessAdmins": "Administrators only",
+    "newsletterAccessView": "Users: view",
+    "newsletterAccessPost": "Users: view and post to Discord"
   },
   "ssoSettings": {
     "title": "SSO Authentication",

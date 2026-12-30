@@ -1,6 +1,4 @@
 //! Non-blocking admin audit logging helper for HTTP handlers.
-//!
-//! Mirrors Go's `internal/api/audit.go`.
 
 use jellytrack_auth::{Principal, log_audit};
 use serde_json::Value;
@@ -10,8 +8,7 @@ use crate::state::AppState;
 
 /// Records an administrative audit entry for an HTTP request.
 ///
-/// Mirrors Go's `Handler.audit(r, action, target, details)`. A failed write is
-/// logged and never fails the action itself.
+/// A failed write is logged and never fails the action itself.
 pub async fn record_audit(
     state: &AppState,
     principal: Option<&Principal>,

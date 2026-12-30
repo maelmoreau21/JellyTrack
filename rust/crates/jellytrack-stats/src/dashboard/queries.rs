@@ -107,7 +107,7 @@ fn build_dashboard_history_query(
         SELECT CAST(p."startedAt" AS TEXT), CAST(p."durationWatched" AS BIGINT), COALESCE(p."playMethod", 'DirectPlay'),
                COALESCE(p."clientName", '?'), COALESCE(p."userId", ''),
                COALESCE(u."username", ''), COALESCE(u."jellyfinUserId", ''),
-               COALESCE(m."type", 'Unknown'), COALESCE(m."parentId", '')
+               COALESCE(m."type", 'Unknown')
         FROM "PlaybackHistory" p
         LEFT JOIN "Media" m ON m."id" = p."mediaId" AND m."serverId"=p."serverId"
         LEFT JOIN "User" u ON u."id" = p."userId" AND u."serverId"=p."serverId"
@@ -144,8 +144,7 @@ pub(super) async fn fetch_dashboard_history(
                      user_id: String,
                      username: String,
                      jellyfin_user_id: String,
-                     media_type: String,
-                     parent_id: String|
+                     media_type: String|
      -> Option<PlaybackRawRow> {
         let started_utc = parse_time(&started_str).ok()?;
         Some(PlaybackRawRow {
@@ -157,7 +156,6 @@ pub(super) async fn fetch_dashboard_history(
             username,
             jellyfin_user_id,
             media_type,
-            parent_id,
         })
     };
 
@@ -179,7 +177,6 @@ pub(super) async fn fetch_dashboard_history(
                         r.try_get(5).ok()?,
                         r.try_get(6).ok()?,
                         r.try_get(7).ok()?,
-                        r.try_get(8).ok()?,
                     )
                 })
                 .collect())
@@ -201,7 +198,6 @@ pub(super) async fn fetch_dashboard_history(
                         r.try_get(5).ok()?,
                         r.try_get(6).ok()?,
                         r.try_get(7).ok()?,
-                        r.try_get(8).ok()?,
                     )
                 })
                 .collect())

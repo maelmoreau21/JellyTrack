@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 //! User merge and personal account linking under concurrent writes, on both databases.
 
@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use axum::http::{HeaderMap, HeaderValue, header};
 use jellytrack_auth::{
-    AuthManager, Principal, create_account_proof, link_account, linked_accounts, merge_users,
+    AuthError, AuthManager, Principal, create_account_proof, link_account, linked_accounts,
+    merge_users,
 };
 use jellytrack_db::testdb::TEST_POSTGRES_URL_ENV;
 use jellytrack_db::{Database, TestDatabase};
@@ -75,6 +76,55 @@ async fn merge_and_link_work_on_postgres() {
     seed(tdb.db()).await;
     merge(tdb.db().clone()).await;
     link(tdb.db().clone()).await;
+    tdb.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_serialization_conflict_asks_to_retry_on_postgres() {
+    let Some(tdb) = TestDatabase::postgres_from_env(TEST_POSTGRES_URL_ENV)
+        .await
+        .unwrap()
+    else {
+        return;
+    };
+    seed(tdb.db()).await;
+    let alice = sign_in(tdb.db(), "s1", "ja").await;
+    let other = sign_in(tdb.db(), "s2", "jb").await;
+    let proof = create_account_proof(tdb.db(), &other).await.unwrap();
+
+    // Another transaction consumes the proof while the link is waiting for that row.
+    let Database::Postgres(pool) = tdb.db() else {
+        panic!("not a PostgreSQL database");
+    };
+    let mut rival = pool.begin().await.unwrap();
+    sqlx::query(r#"DELETE FROM "AccountLinkProof""#)
+        .execute(&mut *rival)
+        .await
+        .unwrap();
+    let db = tdb.db().clone();
+    let rival_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *rival)
+        .await
+        .unwrap();
+    let link = tokio::spawn(async move { link_account(&db, &alice, &proof.code).await });
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+        )
+        .bind(rival_pid)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if blocked > 0 {
+            break;
+        }
+        assert!(!link.is_finished(), "the link did not wait for the proof");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    rival.commit().await.unwrap();
+
+    let err = link.await.unwrap().unwrap_err();
+    assert!(matches!(err, AuthError::LinkConflict(_)), "{err}");
     tdb.close().await.unwrap();
 }
 

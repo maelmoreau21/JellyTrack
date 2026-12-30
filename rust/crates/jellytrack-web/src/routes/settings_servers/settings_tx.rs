@@ -193,12 +193,15 @@ fn merge_resolution_thresholds(
     sso_button_label: Option<String>,
 ) -> Result<String, SettingsError> {
     let mut merged: Map<String, Value> = match existing_raw {
-        Some(raw) if !raw.is_empty() => serde_json::from_str(raw).map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Configuration existante invalide.",
-            )
-        })?,
+        // Earlier versions may have stored a JSON `null`.
+        Some(raw) if !raw.is_empty() => serde_json::from_str::<Option<_>>(raw)
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Configuration existante invalide.",
+                )
+            })?
+            .unwrap_or_default(),
         _ => Map::new(),
     };
 

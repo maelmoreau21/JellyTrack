@@ -100,8 +100,6 @@ impl AppState {
     }
 
     /// Invalidates both the library-access cache and dashboard response cache.
-    ///
-    /// Mirrors Go's `Handler.clearLibraryAccessCache()`.
     pub fn clear_library_access_cache(&self) {
         self.library_cache.clear();
         self.dashboard_cache.clear();

@@ -1,7 +1,5 @@
 //! SQLite integration tests for the statistics that depend on the catalogue:
 //! library names, excluded libraries, inherited credits, and metadata audit.
-//!
-//! Mirrors Go's `internal/stats/*_test.go`.
 
 use std::collections::HashSet;
 

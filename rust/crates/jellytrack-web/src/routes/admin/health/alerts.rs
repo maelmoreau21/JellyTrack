@@ -242,6 +242,7 @@ pub(super) async fn fetch_security_alerts(db: &Database) -> Result<Vec<Value>, s
                 "metadata": {
                     "username": info.name,
                     "ipCount": info.ips.len(),
+                    "addresses": shown,
                 },
             }));
         }

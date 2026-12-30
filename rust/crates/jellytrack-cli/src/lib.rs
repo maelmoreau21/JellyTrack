@@ -7,8 +7,7 @@ pub mod tls;
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,8 +19,7 @@ use jellytrack_db::{Database, IMPORT_TABLES, import_postgres};
 use jellytrack_web::state::AppState;
 use rustls::crypto::CryptoProvider;
 use thiserror::Error;
-use tokio::net::TcpListener;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::cli::{Cli, Command};
 use crate::scheduler::{Scheduler, SchedulerConfig};
@@ -54,9 +52,27 @@ pub enum CliError {
         source: jellytrack_backup::BackupError,
     },
 
-    /// Network or filesystem I/O failure.
-    #[error("server error: {0}")]
-    Io(#[from] std::io::Error),
+    /// A backup file that cannot be read or created.
+    #[error("{operation} failed: {}: {source}", path.display())]
+    BackupFile {
+        /// Subcommand name (`decrypt-backup` or `reencrypt-backup`).
+        operation: &'static str,
+        /// File concerned.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// The HTTP port cannot be opened.
+    #[error("cannot listen on port {port}: {source}")]
+    Listen {
+        /// Configured `PORT`.
+        port: u16,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
 
     /// HTTP client construction or request error during `healthcheck`.
     #[error("health endpoint is unavailable: {0}")]
@@ -101,9 +117,8 @@ pub fn validate_tls_files(
     }
 }
 
-/// Writes `data` to `output` exclusively (`create_new`), refusing to overwrite existing files.
-///
-/// Mirrors Go's `os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)`.
+/// Writes `data` to `output` exclusively (`create_new`), refusing to overwrite existing
+/// files. Only the owner can read the result: a decrypted backup holds secrets.
 pub fn write_exclusive_file(output: &Path, data: &[u8]) -> Result<(), std::io::Error> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
@@ -125,21 +140,33 @@ pub fn run_backup_transform(input: &Path, output: &Path, reencrypt: bool) -> Res
     } else {
         "decrypt-backup"
     };
-    let raw = std::fs::read(input)?;
+    let file_error = |path: &Path| {
+        let path = path.to_owned();
+        move |source| CliError::BackupFile {
+            operation,
+            path,
+            source,
+        }
+    };
+    let raw = std::fs::read(input).map_err(file_error(input))?;
     let transformed = if reencrypt {
         reencrypt_backup_bytes(&raw)
     } else {
         decrypt_backup_bytes(&raw)
     }
     .map_err(|source| CliError::Backup { operation, source })?;
-    write_exclusive_file(output, &transformed)?;
-    Ok(())
+    write_exclusive_file(output, &transformed).map_err(file_error(output))
 }
 
 /// Performs an HTTP GET against the given health endpoint URL and requires `200 OK`.
+///
+/// The request never goes through `HTTP_PROXY`, which is meant for the outside world.
+/// `insecure_tls` skips the certificate check, as it names the public host and not
+/// `127.0.0.1`; the key exchange policy still applies.
 pub async fn check_health_url(url: &str, insecure_tls: bool) -> Result<(), CliError> {
     let client = reqwest::Client::builder()
         .timeout(HEALTHCHECK_TIMEOUT)
+        .no_proxy()
         .danger_accept_invalid_certs(insecure_tls)
         .build()?;
 
@@ -160,7 +187,7 @@ pub async fn run_healthcheck() -> Result<(), CliError> {
     check_health_url(&url, has_tls).await
 }
 
-/// Executes the `import-postgres` subcommand matching Go's `database.RunPostgresImport`.
+/// Executes the `import-postgres` subcommand.
 pub async fn run_import_postgres(target: &Path) -> Result<(), CliError> {
     let source_url = std::env::var("DATABASE_URL")
         .ok()
@@ -211,21 +238,35 @@ pub async fn run(cli: Cli) -> Result<(), CliError> {
 async fn run_serve() -> Result<(), CliError> {
     let cfg = Config::load().map_err(|e| CliError::Config(e.to_string()))?;
     let _ = init_json_logging(cfg.log_level);
+    // The message printed on exit is plain text: log collectors need it as JSON too.
+    serve_until(cfg, shutdown_signal())
+        .await
+        .inspect_err(|err| error!(error = %err, "JellyTrack stopped"))
+}
 
+/// Serves until `shutdown` resolves, which also interrupts a long database migration.
+async fn serve_until(cfg: Config, shutdown: impl Future<Output = ()>) -> Result<(), CliError> {
+    tokio::pin!(shutdown);
     let tls_files = tls_files_from_env()?;
     let pq_strict = pqtls::strict();
     let acceptor = tls_files
         .map(|(cert, key)| tls::build_tls_acceptor(Path::new(&cert), Path::new(&key), pq_strict))
         .transpose()?;
 
-    let db = Database::open(&cfg).await?;
+    let db = tokio::select! {
+        db = Database::open(&cfg) => db?,
+        () = &mut shutdown => {
+            info!("stopped before the database was ready");
+            return Ok(());
+        }
+    };
     let scheduler = Scheduler::start(&db, SchedulerConfig::default());
 
     let state = AppState::new(db.clone(), cfg.clone())?;
     let app = jellytrack_web::build_router(state);
 
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), cfg.port);
-    let listener = TcpListener::bind(addr).await?;
+    let port = cfg.port;
+    let listener = server::listen(port).map_err(|source| CliError::Listen { port, source })?;
 
     if acceptor.is_none() {
         warn!(
@@ -239,14 +280,20 @@ async fn run_serve() -> Result<(), CliError> {
     }
 
     info!(
-        address = %addr,
+        port,
         database_mode = cfg.database_driver.as_str(),
         https = acceptor.is_some(),
         pq_strict,
         "starting JellyTrack"
     );
 
-    server::serve(listener, acceptor, app, shutdown_signal()).await;
+    server::serve(listener, acceptor, app, async {
+        shutdown.await;
+        // Jobs stop at once: waiting for the last requests may use up the whole time a
+        // container is given to exit.
+        scheduler.request_stop();
+    })
+    .await;
 
     scheduler.stop().await;
     db.close().await;

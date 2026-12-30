@@ -71,7 +71,7 @@ pub(crate) async fn handle_oidc_start(
         detect_base_url_with(Some(&headers), &host, &peer.remote_addr, peer.is_tls, |k| {
             (m.env)(k)
         });
-    let Ok(redirect_uri) = build_redirect_url(&base_url) else {
+    let Ok(redirect_uri) = build_redirect_url(&base_url).inspect_err(log_login_failure) else {
         return redirect_response(StatusCode::SEE_OTHER, "/login?error=OAuthSignin", &[]);
     };
 
@@ -113,7 +113,8 @@ pub(crate) async fn handle_oidc_start(
         &state,
         &nonce,
         &verifier,
-    ) else {
+    )
+    .inspect_err(log_login_failure) else {
         return redirect_response(StatusCode::SEE_OTHER, "/login?error=OAuthSignin", &[]);
     };
 
@@ -190,7 +191,7 @@ pub(crate) async fn handle_oidc_callback(
         detect_base_url_with(Some(&headers), &host, &peer.remote_addr, peer.is_tls, |k| {
             (m.env)(k)
         });
-    let Ok(redirect_uri) = build_redirect_url(&base_url) else {
+    let Ok(redirect_uri) = build_redirect_url(&base_url).inspect_err(log_login_failure) else {
         return fail("OAuthSignin");
     };
 
@@ -243,6 +244,10 @@ pub(crate) async fn handle_oidc_callback(
     .await
 }
 
+fn log_login_failure(err: &AuthError) {
+    error!(error = %err, "OIDC login cannot continue");
+}
+
 async fn log_oidc_group_denied(
     m: &AuthManager,
     username: &str,
@@ -265,7 +270,13 @@ async fn log_oidc_group_denied(
         Some(&details),
     )
     .await;
-    warn!(username = %username, "OIDC SSO Login Denied: user not in required group");
+    warn!(
+        username = %username,
+        groups = ?groups,
+        required_user_group = %cfg.user_group,
+        required_admin_group = %cfg.admin_group,
+        "OIDC SSO Login Denied: user not in required group"
+    );
 }
 
 fn resolve_oidc_final_role(

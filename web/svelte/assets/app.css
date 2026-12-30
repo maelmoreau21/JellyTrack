@@ -49,6 +49,12 @@
   --chart-3: #DB2777;
   --chart-4: #059669;
   --chart-5: #2563EB;
+
+  /* Calendars of plays: the more there are, the further from the page colour. */
+  --heat-1: #9BE9A8;
+  --heat-2: #40C463;
+  --heat-3: #30A14E;
+  --heat-4: #216E39;
 }
 
 html.dark {
@@ -91,6 +97,11 @@ html.dark {
   --chart-3: #EC4899;
   --chart-4: #10B981;
   --chart-5: #3B82F6;
+
+  --heat-1: #0E4429;
+  --heat-2: #006D32;
+  --heat-3: #26A641;
+  --heat-4: #39D353;
 }
 
 /* ==========================================================================
@@ -101,6 +112,18 @@ html.dark {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+}
+
+/* SvelteKit's route announcer: read by screen readers, never displayed. */
+#svelte-announcer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* Keep the HTML visibility contract even when component styles set display. */
@@ -1193,7 +1216,8 @@ html:not(.dark) .theme-icon-moon {
   position: relative;
   width: 42px;
   height: 24px;
-  background: var(--surface-nested);
+  /* Off must still read as a switch on both themes' cards. */
+  background: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
   border-radius: 9999px;
   transition: background 0.2s ease;
 }
@@ -3797,7 +3821,7 @@ html.dark .time-pill-btn.active {
 .live-sub, .live-who { font-size: 0.8rem; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-who strong { color: var(--foreground); margin-right: 0.4rem; }
 .live-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem; }
-.live-tags .badge { font-size: 0.75rem; }
+.live-tags .badge { font-size: 0.75rem; white-space: nowrap; }
 .live-actions { display: flex; gap: 0.35rem; }
 .live-actions .btn { width: 34px; height: 34px; padding: 0; justify-content: center; }
 .live-stop:hover { background: var(--destructive); border-color: var(--destructive); color: var(--destructive-foreground); }
@@ -3847,16 +3871,12 @@ html.dark .time-pill-btn.active {
 }
 
 .cal-lvl-0 { background: rgba(148, 163, 184, 0.12); }
-.cal-lvl-1 { background: #0e4429; }
-.cal-lvl-2 { background: #006d32; }
-.cal-lvl-3 { background: #26a641; }
-.cal-lvl-4 { background: #39d353; }
+.cal-lvl-1 { background: var(--heat-1); }
+.cal-lvl-2 { background: var(--heat-2); }
+.cal-lvl-3 { background: var(--heat-3); }
+.cal-lvl-4 { background: var(--heat-4); }
 
 html.dark .cal-lvl-0 { background: rgba(255, 255, 255, 0.05); }
-html.dark .cal-lvl-1 { background: #0e4429; }
-html.dark .cal-lvl-2 { background: #006d32; }
-html.dark .cal-lvl-3 { background: #26a641; }
-html.dark .cal-lvl-4 { background: #39d353; }
 
 /* Attendance Heatmap 7x24 Matrix */
 .attendance-grid {

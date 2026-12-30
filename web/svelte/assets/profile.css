@@ -122,6 +122,7 @@ html:not(.dark) .jt-profile .profile-card{border-color:rgba(15,23,42,.11);backgr
 .jt-profile .profile-media-mobile{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px}
 .jt-profile .profile-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .jt-profile .profile-badge{display:inline-flex;align-items:center;border:1px solid var(--border);background:var(--surface-soft);border-radius:5px;font-size:11px;font-weight:500;padding:2px 6px;white-space:nowrap}
+.jt-profile .profile-col-status .profile-badge{max-width:100%;white-space:normal}
 .jt-profile .profile-success{color:#059669;background:rgba(16,185,129,.1);border-color:rgba(16,185,129,.2)}
 .jt-profile .profile-warning{color:#b45309;background:rgba(245,158,11,.1);border-color:rgba(245,158,11,.2)}
 .jt-profile .profile-info{color:#0284c7;background:rgba(14,165,233,.1);border-color:rgba(14,165,233,.2)}
@@ -242,3 +243,19 @@ html:not(.dark) .jt-profile .profile-card{border-color:rgba(15,23,42,.11);backgr
 .jt-profile .profile-history-table .profile-date>div{flex-direction:row;display:flex;gap:6px;align-items:baseline}
 .jt-profile .profile-media-mobile{font-size:12px}
 }
+
+.jt-profile .profile-server-activity{padding:16px 24px;font-size:14px}
+.jt-profile .profile-server-activity h3{font-size:14px;font-weight:500;margin-bottom:4px}
+.jt-profile .profile-server-activity p{color:var(--muted-foreground)}
+@media(max-width:639px){
+  .jt-profile{gap:16px}
+  .jt-profile .profile-metrics{gap:12px}
+  .jt-profile .profile-metric{padding:14px}
+  .jt-profile .profile-metric-heading{margin-bottom:8px;padding-bottom:0}
+  .jt-profile .profile-server-activity{padding:14px}
+  .jt-profile :is(.profile-exports button,.profile-history-tools .btn,.profile-filter-chips button){min-height:40px}
+  .jt-profile .profile-date button{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px}
+  .jt-profile .profile-completion-reset:has(button){height:auto}
+  .jt-profile .profile-completion-reset button{min-height:36px}
+}
+@media(max-width:639px){#profile-completion-legend button{min-height:40px}}

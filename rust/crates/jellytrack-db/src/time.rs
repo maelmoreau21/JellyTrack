@@ -1,4 +1,4 @@
-//! Timestamp parsing and formatting compatible with SQLite, PostgreSQL, and Go.
+//! Timestamp parsing and formatting for every form stored in SQLite or printed by PostgreSQL.
 
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
 
@@ -8,8 +8,8 @@ const OFFSET_LAYOUTS: &[&str] = &["%Y-%m-%d %H:%M:%S%.f%#z", "%Y-%m-%dT%H:%M:%S%
 
 const NAIVE_LAYOUTS: &[&str] = &["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"];
 
-/// Parses every timestamp format stored or emitted by SQLite, PostgreSQL, and
-/// Go JellyTrack:
+/// Parses every timestamp format stored by any JellyTrack version or emitted by
+/// SQLite and PostgreSQL:
 /// - RFC 3339 / RFC 3339 Nano (`2026-10-07T10:00:00.123456789Z`, `+02:00`, ...)
 /// - PostgreSQL text output (`2026-10-07 10:00:00.123456+00`, `+02:00`, `Z`)
 /// - SQLite `CURRENT_TIMESTAMP` (`2026-10-07 10:00:00`) — treated as UTC
@@ -34,8 +34,8 @@ pub fn parse_time(value: &str) -> DbResult<DateTime<Utc>> {
     Err(DbError::InvalidTimestamp(value.to_owned()))
 }
 
-/// Formats a UTC timestamp in RFC 3339 Nano form matching Go's
-/// `time.RFC3339Nano` (trailing fractional zeros omitted, `Z` suffix).
+/// Formats a UTC timestamp in RFC 3339 form with a `Z` suffix, without the trailing
+/// zeros of the fraction: the text already stored by earlier versions.
 pub fn format_utc(dt: DateTime<Utc>) -> String {
     let raw = dt.to_rfc3339_opts(SecondsFormat::Nanos, true);
     let Some(without_z) = raw.strip_suffix('Z') else {
@@ -72,6 +72,7 @@ mod tests {
         for raw in [
             "2026-10-07 10:00:00",
             "2026-10-07 12:00:00+02",
+            "2026-10-07 10:00:00Z",
             "2026-10-07T10:00:00Z",
         ] {
             assert_eq!(api_time(raw.to_owned()), "2026-10-07T10:00:00Z");
@@ -124,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn format_utc_matches_go_rfc3339_nano() {
+    fn format_utc_trims_trailing_zeros() {
         let whole = Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap();
         assert_eq!(format_utc(whole), "2026-10-07T10:00:00Z");
 

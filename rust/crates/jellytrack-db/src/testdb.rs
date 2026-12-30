@@ -1,9 +1,9 @@
 //! Reusable disposable test databases for SQLite and optional PostgreSQL.
 //!
-//! Mirrors Go's `internal/testdb` helpers so downstream crates can write fast
-//! isolated SQLite tests and opt-in PostgreSQL contract tests.
+//! They let every crate write fast isolated SQLite tests and opt-in PostgreSQL ones.
 
 use std::ops::Deref;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sqlx::PgPool;
@@ -17,8 +17,9 @@ use crate::pool::Database;
 
 /// Default environment variable for optional local PostgreSQL contract tests.
 pub const TEST_POSTGRES_URL_ENV: &str = "JELLYTRACK_TEST_POSTGRES_URL";
-/// Default environment variable for multi-server PostgreSQL contract tests.
-pub const MULTI_TEST_POSTGRES_URL_ENV: &str = "JELLYTRACK_MULTI_TEST_PG_URL";
+
+/// Schemas created by this process: tests starting at the same instant need distinct names.
+static SCHEMAS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug)]
 struct PgSchemaCleanup {
@@ -86,7 +87,11 @@ impl TestDatabase {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
-        let schema = format!("jellytrack_test_{nanos}");
+        let schema = format!(
+            "jellytrack_test_{nanos}_{}_{}",
+            std::process::id(),
+            SCHEMAS.fetch_add(1, Ordering::Relaxed)
+        );
         let create_sql = format!("CREATE SCHEMA {}", quote_identifier(&schema));
         if let Err(err) = sqlx::raw_sql(sqlx::AssertSqlSafe(&*create_sql))
             .execute(&admin_pool)

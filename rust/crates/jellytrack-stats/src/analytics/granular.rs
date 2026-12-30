@@ -149,12 +149,10 @@ fn prepopulate_days(
         daily_map.reserve(cap);
         daily_keys.reserve(cap);
         for d in 0..u64::try_from(days).unwrap_or(0) {
-            if let Some(day_dt) = since.checked_add_days(Days::new(d)) {
-                let day_key = day_dt.date_naive();
-                if let std::collections::hash_map::Entry::Vacant(slot) = daily_map.entry(day_key) {
-                    slot.insert(DailyAccumulator::default());
-                    daily_keys.push(day_key);
-                }
+            // Calendar days: one local midnight a year may not exist.
+            if let Some(day_key) = since.date_naive().checked_add_days(Days::new(d)) {
+                daily_map.insert(day_key, DailyAccumulator::default());
+                daily_keys.push(day_key);
             }
         }
     }
@@ -442,5 +440,23 @@ async fn fetch_granular_rows(
                 })
                 .collect())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone as _;
+
+    use super::*;
+
+    #[test]
+    fn the_day_the_clocks_change_at_midnight_is_listed() {
+        // Chile skips from 23:59 on 5 September 2026 to 01:00 on the 6th.
+        let start = chrono_tz::America::Santiago
+            .with_ymd_and_hms(2026, 9, 5, 0, 0, 0)
+            .single();
+        let (_, days) = prepopulate_days(start, 3);
+        let days: Vec<String> = days.iter().map(ToString::to_string).collect();
+        assert_eq!(days, ["2026-09-05", "2026-09-06", "2026-09-07"]);
     }
 }

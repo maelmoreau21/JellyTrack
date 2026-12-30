@@ -45,10 +45,12 @@
 .history-recovery .history-pagination{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:20px;padding-top:16px;border-top:1px solid var(--border)}
 .history-recovery .history-pagination>span:last-child{font-size:12px;color:var(--muted-foreground);margin-left:12px}
 .history-recovery #history-status:empty{display:none}
+/* Below the fixed bar of a phone when a filter scrolls to the results. */
+@media(max-width:767px){.history-recovery #history-status,.history-recovery .history-table,.jt-profile .profile-history-table{scroll-margin-top:68px}}
 .history-recovery #history-smart-alerts{padding:16px;border:1px solid #f59e0b66;background:#f59e0b0d;border-radius:var(--radius-lg);margin-bottom:16px}
 .history-recovery #history-smart-alerts h3{font-size:14px;color:#d97706}
 .history-recovery #history-smart-alerts p{font-size:12px;color:var(--muted-foreground);margin:8px 0}
-.history-recovery .history-session-dialog{width:95%;max-width:900px;max-height:85vh;padding:24px;border:1px solid var(--border);background:var(--card);color:var(--foreground);border-radius:var(--radius-lg);overflow:auto}
+.history-recovery .history-session-dialog{width:95%;max-width:900px;max-height:85vh;padding:24px;border:1px solid var(--border);background:var(--surface-card);color:var(--foreground);border-radius:var(--radius-lg);overflow:auto}
 .history-recovery .history-session-dialog .modal-header{padding:0 0 8px;display:flex;justify-content:space-between;align-items:flex-start}
 .history-recovery .history-session-dialog .modal-body{padding:0}
 .history-recovery .history-small-dialog{max-width:420px}
@@ -62,7 +64,7 @@
 .history-recovery .history-timeline-track:before,.history-recovery .history-watched-track{content:'';position:absolute;left:0;right:0;top:24px;height:6px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--muted-foreground) 25%,transparent)}
 .history-recovery .history-watched-track{right:auto;background:color-mix(in srgb,var(--primary) 55%,transparent)}
 .history-recovery .history-timeline-track>a{position:absolute;top:8px;height:40px;width:3px;background:var(--event-color);color:var(--foreground);border-radius:3px}
-.history-recovery .history-timeline-track small{position:absolute;top:-8px;left:-4px;font-size:10px;background:var(--card);padding:0 2px;border:1px solid var(--event-color)}
+.history-recovery .history-timeline-track small{position:absolute;top:-8px;left:-4px;font-size:10px;background:var(--surface-card);padding:0 2px;border:1px solid var(--event-color)}
 .history-recovery .history-timeline-ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--muted-foreground);margin:5px 8px}
 .history-recovery .history-event-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:16px}
 .history-recovery .history-event-list>div{display:flex;align-items:flex-start;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);font-size:12px;min-width:0}
@@ -114,7 +116,8 @@
 .history-recovery .history-table td{padding-top:12px;padding-bottom:12px}
 .history-recovery .history-search-toolbar button{display:inline-flex;align-items:center;gap:6px}
 .history-recovery .history-date small{font-size:12px}
-.history-recovery .history-col-status .badge{white-space:nowrap}
+/* A column narrowed by hand wraps the badge instead of cutting it. */
+.history-recovery .history-col-status .badge{max-width:100%}
 .history-recovery .history-table th{padding:12px;font-size:11px}
 
 /* Phones: one card per playback, title first, instead of a sideways-scrolling table. */
@@ -133,4 +136,8 @@
 .history-recovery .history-table tr[data-session]>.history-col-user{display:block;text-align:right}
 .history-recovery .history-table .history-date>div{flex-direction:row;display:flex;gap:6px;align-items:baseline}
 .history-recovery .history-mobile-info{font-size:12px}
+}
+.history-recovery .history-media .badge{margin-left:6px}
+@media(max-width:639px){
+  .history-recovery .history-expand{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;margin:-6px 0 -6px -10px}
 }

@@ -63,3 +63,15 @@
 @media(prefers-reduced-motion:reduce){.wrapped-days-clock>i{animation:none}}
 .auth-toggle-local-btn svg,.auth-local-title svg{width:14px;height:14px}
 .wrapped-device.wrapped-device-card{display:inline-block;padding:32px;border:1px solid #ffffff1a;border-radius:var(--radius-2xl);background:#ffffff0d;font-size:36px;font-weight:700;text-transform:uppercase;box-shadow:0 20px 25px -5px #0000001a}
+/* Readable, finger-sized controls; disabled ones stay visibly inactive. */
+.wrapped-recovery .wrapped-controls button{min-height:44px;opacity:.85}
+.wrapped-recovery .wrapped-controls button:disabled{opacity:.3}
+.wrapped-recovery .wrapped-controls>div{color:#d4d4d8}
+.wrapped-recovery .wrapped-controls small{color:#a1a1aa;font-size:12px;line-height:16px}
+.wrapped-recovery #wrapped-config-nav{margin-top:0;font-size:12px}
+@media(max-width:639px){
+  .wrapped-recovery .wrapped-controls{bottom:12px;padding:0 16px}
+  .wrapped-recovery .wrapped-slide{padding:56px 20px 112px}
+  .wrapped-recovery .wrapped-slide h1{font-size:30px;margin-bottom:20px}
+  .wrapped-recovery .wrapped-slide h2{font-size:16px;line-height:24px}
+}

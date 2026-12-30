@@ -5,16 +5,16 @@
 <h1 align="center">JellyTrack</h1>
 
 <p align="center">
-  <strong>Self-hosted Jellyfin analytics, live monitoring and detailed playback telemetry — powered by Go.</strong>
+  <strong>Self-hosted Jellyfin analytics, live monitoring and detailed playback telemetry — powered by Rust.</strong>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <a href="https://go.dev/"><img alt="Go" src="https://img.shields.io/badge/backend-Go%201.27-00ADD8?logo=go&logoColor=white"></a>
+  <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/backend-Rust-000000?logo=rust&logoColor=white"></a>
   <a href="https://svelte.dev/"><img alt="SvelteKit" src="https://img.shields.io/badge/frontend-SvelteKit-FF3E00?logo=svelte&logoColor=white"></a>
 </p>
 
-JellyTrack is a single Go binary that collects playback activity from one or
+JellyTrack is a single Rust binary that collects playback activity from one or
 more Jellyfin servers, stores it in SQLite or PostgreSQL and serves an embedded
 web interface for statistics, history, users and administration.
 
@@ -77,6 +77,7 @@ Screenshots taken with synthetic data, not a live production deployment.
 | **Media library** | Movies, series, music and other media, with details and collections. |
 | **Users** | Activity, individual profiles, statistics and Wrapped. |
 | **Monthly recap** | 30-day summary, image download and Discord post. Administrators only, unless opened to standard users in Settings > Notifications. |
+| **History import** | Adds the plays recorded by the Playback Reporting plugin or Jellystat, with a preview and without duplicates (Settings > Backups). |
 | **Telemetry** | Pause/resume, seek, progress and audio/subtitle changes, when the client and plugin report them. |
 | **Multiple servers** | Several Jellyfin servers, with account association and private multi-server Wrapped ([details](docs/MULTISERVER_IDENTITIES.md)). |
 | **Administration** | System health, cleanup, scheduler, encrypted backups and configuration. |
@@ -93,7 +94,7 @@ Jellyfin server
    |
    | Jellyfin API + JellyTrack plugin events
    v
-JellyTrack (single Go binary)
+JellyTrack (single Rust binary)
    |-- HTTP API, authentication and background tasks
    |-- Embedded SvelteKit interface
    |-- SQLite OR PostgreSQL
@@ -102,21 +103,20 @@ JellyTrack (single Go binary)
 
 | Component | Implementation |
 | --- | --- |
-| Backend (Go) | Go 1.27, standard library `net/http` (`cmd/`, `internal/`) |
-| Backend (Rust) | Same features and database, in `rust/` (Axum, SQLx, rustls). Built with `Dockerfile.rust`; the published images still use Go. [Architecture](rust/ARCHITECTURE.md), [benchmark](rust/BENCHMARK.md) |
+| Backend | Rust, in `rust/`: Axum, SQLx, rustls ([architecture](rust/ARCHITECTURE.md)) |
 | Frontend | SvelteKit 3 / Svelte 5 / TypeScript (`frontend/`), compiled into `web/svelte/` and embedded |
 | Charts | Bundled Chart.js 4.6.4 |
-| Embedded database | SQLite through `modernc.org/sqlite` (no CGO) |
-| External database | PostgreSQL 18 or 19 through `pgx` |
+| Embedded database | SQLite, compiled into the binary |
+| External database | PostgreSQL 18 or 19 |
 | Migrations | SQL in `migrations/sqlite/` and `migrations/postgres/` |
-| Containers | Alpine, distroless and scratch Dockerfiles for Go, Debian for Rust |
+| Containers | Debian (published, amd64 and arm64) or distroless, from one Dockerfile |
 
-Node.js is only needed to build the frontend; the runtime is the Go binary alone.
+Node.js is only needed to build the frontend; the runtime is the Rust binary alone.
 
 ## Requirements
 
 - A Jellyfin server reachable from JellyTrack, and a Jellyfin API key.
-- Docker with the Compose plugin, **or** Go 1.27 and Node.js 26 to build from source.
+- Docker with the Compose plugin, **or** stable Rust, CMake, a C compiler and Node.js 26 to build from source.
 - SQLite **or** a reachable PostgreSQL database.
 - The [JellyTrack Jellyfin plugin](https://github.com/maelmoreau21/jellyfin-plugin-JellyTrack): without it, JellyTrack collects almost nothing useful.
 
@@ -247,7 +247,6 @@ the key private. Source and troubleshooting:
 | `JELLYTRACK_LOCAL_ADMIN_USER`, `JELLYTRACK_LOCAL_ADMIN_PASSWORD` | Optional local recovery administrator. |
 | `BACKUP_ENCRYPTION_KEY` | Enables encrypted `.jtb` backups that keep server credentials. Without it, ZIP backups omit secrets. |
 | `PORT`, `APP_PORT`, `TZ` | Application port, published port, timezone of the charts and planned tasks. |
-| `GOMEMLIMIT` | Go only: soft heap target, `192MiB` in the images. Raise it to match a larger container memory limit. |
 | `PUID`, `PGID` | Container user/group. Volumes must be writable by that identity. |
 | `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_CIDRS` | Read client addresses from `X-Forwarded-For`, only when the peer is in these ranges. Off by default. |
 | `TRUSTED_PROXY_HOPS` | Optional fixed number of proxies before the one connecting to JellyTrack (`0` = a single proxy). Leave unset to use the ranges. |
@@ -348,16 +347,14 @@ disabling accounts or editing identity mappings.
 
 ## Docker images
 
-Four image variants, not meant to run together:
-
 ```bash
-docker build -f Dockerfile -t jellytrack:alpine .                 # default (Go)
-docker build -f Dockerfile.rust -t jellytrack:rust .              # Rust release binary
-docker build -f Dockerfile.distroless -t jellytrack:distroless .  # Go distroless
-docker build -f Dockerfile.scratch -t jellytrack:scratch .        # Go scratch
+docker build -t jellytrack .                                 # Debian, user 1000:1000 (published image)
+docker build --target distroless -t jellytrack:distroless .  # no shell, user 65532:65532
 ```
 
-All four build the embedded Svelte 5 frontend before the backend binary. The Rust image (`Dockerfile.rust`) embeds the canonical `migrations/` and `web/svelte/` assets and runs as non-root `1000:1000` with identical environment variables, volumes, and `HEALTHCHECK`. Before using distroless or scratch in production, check the healthcheck, certificates, timezones, permissions and volumes. Published images carry an SPDX SBOM and a keyless cosign signature.
+Both contain the same binary, with the interface and the migrations embedded. The
+distroless user differs: give it access to an existing `/data` volume first.
+Published images carry an SPDX SBOM and a keyless cosign signature.
 
 ## Development
 
@@ -365,30 +362,20 @@ All four build the embedded Svelte 5 frontend before the backend binary. The Rus
 npm ci --prefix frontend
 npm run check --prefix frontend
 npm run build --prefix frontend   # installs the build into web/svelte
-go test ./...
-go vet ./...
-go build ./...
-```
-
-Run locally with SQLite (POSIX shell):
-
-```bash
-DATABASE_DRIVER=sqlite DATABASE_PATH=./data/jellytrack.db go run ./cmd/jellytrack
-```
-
-The Rust version is built and tested separately:
-
-```bash
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path rust/Cargo.toml --workspace
-cargo build --manifest-path rust/Cargo.toml --release -p jellytrack-cli
+cargo build --manifest-path rust/Cargo.toml --release   # rust/target/release/jellytrack
 ```
 
-In PowerShell, set `$env:DATABASE_DRIVER` and `$env:DATABASE_PATH`, then run
-`go run ./cmd/jellytrack`.
+Run locally with SQLite (POSIX shell; in PowerShell, set `$env:DATABASE_DRIVER`
+and `$env:DATABASE_PATH` first):
 
-- [Rust workspace architecture](rust/ARCHITECTURE.md)
-- [Go vs Rust benchmark](rust/BENCHMARK.md)
+```bash
+DATABASE_DRIVER=sqlite DATABASE_PATH=./data/jellytrack.db cargo run --manifest-path rust/Cargo.toml
+```
+
+- [Server architecture](rust/ARCHITECTURE.md)
+- [Performance measurements](rust/BENCHMARK.md)
 - [Multi-provider architecture (Jellyfin, Plex & Emby)](docs/MULTI_PROVIDER_ARCHITECTURE.md)
 - [Frontend sources and tests](frontend/README.md)
 - [Multi-server identities and backups](docs/MULTISERVER_IDENTITIES.md)

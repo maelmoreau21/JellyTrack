@@ -1,4 +1,4 @@
-//! Command-line interface definitions matching `cmd/jellytrack/main.go`.
+//! Command-line interface definitions.
 
 use std::path::PathBuf;
 

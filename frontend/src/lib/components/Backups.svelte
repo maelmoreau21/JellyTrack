@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import type { BackupContext, BackupEntry } from '../backup-types';
   import type { ApiRequestOptions } from '../runtime/api';
+  import HistoryImport from './settings/HistoryImport.svelte';
+  import SettingsTabs from './settings/SettingsTabs.svelte';
 
   let { context }: { context: BackupContext } = $props();
   let backups = $state<BackupEntry[]>([]);
@@ -17,8 +19,8 @@
   const alive = () => !disposed && !context.signal?.aborted;
   const t = (key: string) => context.i18n.t(key) || key.split('.').pop() || key;
   const s = (key: string) => t('settings.' + key);
-  const size = (backup: BackupEntry) => Number(backup.sizeMb ?? Number(backup.size || 0) / 1048576);
-  const totalSize = $derived(backups.reduce((total, entry) => total + size(entry), 0).toFixed(2));
+  const size = (backup: BackupEntry) => backup.sizeMb === undefined ? Number(backup.size || 0) : Number(backup.sizeMb) * 1048576;
+  const totalSize = $derived(backups.reduce((total, entry) => total + size(entry), 0));
   const date = (value: string) => {
     try { return value ? new Date(value).toLocaleString(context.i18n.locale || document.documentElement.lang || undefined) : '—'; }
     catch { return '—'; }
@@ -108,7 +110,7 @@
 </script>
 
 <section class="jt-settings settings-route-dataBackups">
-  {@html context.tabs}
+  <SettingsTabs path="/settings/dataBackups" {t} />
   <div class="settings-body" aria-busy={loading || busy ? 'true' : undefined}>
     {#if loading}
       <div class="settings-loading" role="status">{t('common.loading')}</div>
@@ -136,14 +138,14 @@
             </div>
             <div class="settings-summary">
               <div><small>{s('backupsCount')}</small><strong>{backups.length}</strong></div>
-              <div><small>{s('totalSize')}</small><strong>{totalSize} <span>{t('common.mb')}</span></strong></div>
+              <div><small>{s('totalSize')}</small><strong>{context.utils.formatSize(totalSize)}</strong></div>
               <div><small>{s('latestBackup')}</small><strong><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>{backups.length ? date(backups[0].date) : '—'}</strong></div>
             </div>
             <section class="settings-section"><h3>{s('backupHistory')}</h3><p class="settings-help">{s('backupHistoryDesc')}</p>
               <div class="settings-table-scroll"><table class="settings-table">
-                <thead><tr>{#each [s('day'), s('backupType'), t('common.mb'), s('file'), s('actions')] as label}<th scope="col">{label}</th>{/each}</tr></thead>
+                <thead><tr>{#each [s('day'), s('backupType'), t('logs.system.size'), s('file'), s('actions')] as label}<th scope="col">{label}</th>{/each}</tr></thead>
                 <tbody>{#each backups as backup}
-                  <tr><td>{date(backup.date)}</td><td><span class="settings-badge ">{s(backup.type === 'auto' || backup.name.startsWith('JellyTrack-auto-') ? 'backupAuto' : 'backupManual')}</span></td><td>{size(backup).toFixed(2)}</td><td class="settings-filename">{backup.name}</td>
+                  <tr><td>{date(backup.date)}</td><td><span class="settings-badge ">{s(backup.type === 'auto' || backup.name.startsWith('JellyTrack-auto-') ? 'backupAuto' : 'backupManual')}</span></td><td>{context.utils.formatSize(size(backup))}</td><td class="settings-filename">{backup.name}</td>
                     <td><div class="settings-toolbar"><a class="btn btn-secondary" target="_blank" rel="noopener" href={'/api/backup/auto/download?fileName=' + encodeURIComponent(backup.name)}>{s('downloadBackup')}</a><button type="button" class="btn btn-secondary" data-action="backup-restore" data-name={backup.name} disabled={busy} onclick={() => manage(backup.name, true)}>{t('common.restore')}</button><button type="button" class="btn btn-danger" data-action="backup-delete" data-name={backup.name} disabled={busy} onclick={() => manage(backup.name, false)}>{t('common.delete')}</button></div></td>
                   </tr>
                 {:else}<tr><td colspan="5">{s('noAutoBackups')}</td></tr>{/each}</tbody>
@@ -153,6 +155,7 @@
               <form data-form="import" onsubmit={importBackup}><label class="settings-field"><span>{s('importBackup')}</span><input type="file" class="form-input" name="backupFile" accept=".zip,.jtb,application/zip,application/octet-stream" required bind:files></label><div class="settings-footer"><button type="submit" class="btn btn-primary settings-import-submit" disabled={busy}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>{busy ? t('common.saving') : s('importBackup')}</button></div></form>
             </section>
             <p class="settings-help">{s('backupManagementDesc')}</p>
+            <HistoryImport {context} locked={busy} />
           </div>
         </article>
       {/if}

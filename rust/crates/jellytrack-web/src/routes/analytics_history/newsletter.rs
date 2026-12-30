@@ -1,6 +1,4 @@
 //! Monthly newsletter summary handler (`GET /api/newsletter`).
-//!
-//! Mirrors Go's `internal/api/analytics_recovery.go` newsletter endpoint.
 
 use axum::extract::State;
 use axum::http::StatusCode;

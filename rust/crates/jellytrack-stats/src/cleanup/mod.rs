@@ -1,7 +1,5 @@
 //! Database maintenance: orphaned session cleanup, playback history
 //! consolidation, telemetry retention, and expired record purging.
-//!
-//! Mirrors Go's `internal/cleanup/cleanup.go`.
 
 mod consolidate;
 

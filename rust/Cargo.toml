@@ -59,7 +59,7 @@ chrono-tz = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
 ipnet = "2"
-maxminddb = "0.34"
+maxminddb = "0.35"
 regex = "1"
 unicode-normalization = "0.1"
 

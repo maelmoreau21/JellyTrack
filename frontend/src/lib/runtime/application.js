@@ -1,12 +1,46 @@
-import { loadPageModule } from './modules';
+import { loadChartLibrary } from './chart-library';
 import { createUtils } from './utils.js';
-import { Toast, createModal } from './overlays.js';
+import { Toast, createModal } from './overlays.svelte';
 import { createChartHelper } from './charts.js';
-import { renderDashboard } from '../pages/dashboard.js';
-import { renderNewsletter } from '../pages/newsletter.js';
-import { renderWrapped } from '../pages/wrapped.js';
-import { renderSetup } from '../pages/setup.js';
-import { renderMaintenance } from '../pages/maintenance.js';
+
+// Page components, each compiled as a separate file and loaded on its first visit.
+const components = import.meta.glob('../pages/*.svelte');
+// Settings pages mounted by view-renderers.ts, and former addresses of the first one.
+const SETTINGS_VIEWS = ['jellyfin', 'media', 'plugin/security', 'plugin', 'dataBackups'];
+const SETTINGS_ALIASES = ['overview', 'network', 'sso'];
+
+/** Component of an address and its properties; nothing for the pages mounted by view-renderers.ts. */
+function pageFor(path) {
+  if (path === '/setup/go') return ['Setup'];
+  if (path === '/newsletter') return ['Newsletter'];
+  if (path === '/logs') return ['History'];
+  if (path.startsWith('/settings/')) {
+    const page = path.slice('/settings/'.length);
+    return SETTINGS_VIEWS.includes(page) || SETTINGS_ALIASES.includes(page) ? [] : ['SettingsOperations', { page }];
+  }
+  if (path === '/admin/maintenance') return ['Maintenance'];
+  if (path.startsWith('/admin/')) return ['Admin', { page: path.slice('/admin/'.length) }];
+  if (path.startsWith('/users/')) return ['Profile', { userId: path.split('/')[2] }];
+  if (path.startsWith('/wrapped/')) return ['Wrapped', { userId: path.split('/')[2] }];
+  if (path === '/recent' || path === '/media' || path.startsWith('/media/')) return ['Media', { path }];
+  if (['/login', '/setup', '/accounts', '/users', '/about'].includes(path) || path.startsWith('/settings/')) return [];
+  return ['Dashboard'];
+}
+
+const RELOADED = 'jt_reloaded';
+/**
+ * A tab left open during a server upgrade asks for files that no longer exist. Loading the
+ * document again once gets the new version; a server that does not answer keeps the error message.
+ */
+async function reloadAfterUpgrade(signal) {
+  try {
+    if (sessionStorage.getItem(RELOADED) || !(await fetch('/api/health')).ok || signal.aborted) return false;
+    sessionStorage.setItem(RELOADED, '1');
+  } catch { return false; }
+  window.location.reload();
+  return true;
+}
+
 let routeRenderer;
 export function renderCurrentRoute(navigation) {
   if (navigation?.type === 'enter' || (navigation?.type === 'goto' && navigation.shallow)) return;
@@ -33,7 +67,7 @@ export function startApplication() {
   }
 
   const State = {
-    navigation: { multiServer: false, wrappedVisible: false },
+    navigation: { multiServer: false, wrappedVisible: false, newsletterVisible: false, newsletterPost: false },
     user: null, // { username, role, isAdmin, csrfToken }
     locale: initialLocale(),
     translations: {},
@@ -45,9 +79,9 @@ export function startApplication() {
   };
 
   const I18n = window.JellyTrackUI.createI18n(State, () => window.JellyTrackNavigation.render(), (path, replace, force) => Router.navigate(path, replace, force));
-  const Utils = createUtils({ State, I18n });
+  const Utils = createUtils({ State });
   const Modal = createModal(I18n);
-  const ChartHelper = createChartHelper(I18n);
+  const ChartHelper = createChartHelper(I18n, Utils);
 
   const Theme = window.JellyTrackUI.createTheme(() => Router.renderCurrent());
 
@@ -123,32 +157,6 @@ export function startApplication() {
         }
       });
 
-      // Delegate dynamic actions without inline scripts or code evaluation.
-      document.body.addEventListener('click', e => {
-        const button = e.target.closest('[data-stream-action], [data-canned-message], [data-message-timeout], [data-dismiss], [data-attendance-day]');
-        if (!button) return;
-        const data = button.dataset;
-        if (data.streamAction && State.user?.isAdmin) {
-          if (data.streamAction === 'message') window.openSendMessageModal?.(data.sessionId, data.userName, data.mediaTitle, data.serverId);
-          if (data.streamAction === 'kill') window.confirmKillStream?.(data.sessionId, data.mediaTitle, data.serverId);
-        }
-        if (data.cannedMessage !== undefined) {
-          const input = document.getElementById('send-msg-text');
-          if (input) input.value = data.cannedMessage;
-        }
-        if (data.messageTimeout) window._setMsgTimeout?.(Number(data.messageTimeout));
-        if (data.dismiss) {
-          const target = document.getElementById(data.dismiss);
-          if (target) target.style.display = 'none';
-        }
-        if (data.attendanceDay !== undefined) window.openAttendanceDrilldown?.(Number(data.attendanceDay), Number(data.attendanceHour), data.attendanceName, Number(data.attendanceCount));
-      });
-      document.body.addEventListener('keydown', e => {
-        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-attendance-day]')) {
-          e.preventDefault();
-          e.target.click();
-        }
-      });
       document.body.addEventListener('error', e => {
         if (e.target.matches?.('img[data-hide-on-error]')) e.target.style.display = 'none';
       }, true);
@@ -164,7 +172,6 @@ export function startApplication() {
     async renderCurrent() {
       window.JellyTrackUI.disposePage();
       State.pageController?.abort();
-      window.MediaUI?.destroy({ ChartHelper, Modal });
       State.pageCleanups.splice(0).forEach(cleanup => cleanup());
       Object.keys(ChartHelper.instances).forEach(id => ChartHelper.destroy(id));
       Modal.closeAction();
@@ -211,45 +218,49 @@ export function startApplication() {
         document.body.classList.remove('is-auth-page');
       }
 
-      if (State.user && !State.user.isAdmin && (path === '/' || path === '/users' || path === '/dashboard' || path === '/logs' || path.startsWith('/admin/') || path.startsWith('/settings') || path === '/media/analysis' || path === '/newsletter')) {
+      if (State.user && !State.user.isAdmin && (path === '/' || path === '/users' || path === '/dashboard' || path === '/logs' || path.startsWith('/admin/') || path.startsWith('/settings') || path === '/media/analysis' || (path === '/newsletter' && !State.navigation.newsletterVisible))) {
         const uid = State.user.jellyfinUserId || State.user.id;
         if (uid) this.navigate('/users/me', true);
-        else document.getElementById('app-main').innerHTML = `<div class="empty-state">${I18n.t('ui.administratorsOnly')}</div>`;
+        else document.getElementById('app-main').replaceChildren(Object.assign(document.createElement('div'), { className: 'empty-state', textContent: I18n.t('ui.administratorsOnly') }));
         return;
       }
 
       const routeSignal = State.pageController.signal;
-      if (path !== '/login' && path !== '/setup/go') {
-        const module = path === '/accounts' ? 'accounts' : path.startsWith('/users/') ? 'profile' : path === '/users' ? 'users' : path.startsWith('/settings') ? 'settings' : path.startsWith('/admin') ? 'admin' : path.startsWith('/media') || path === '/recent' ? 'media-recovery' : path === '/logs' ? 'history' : path === '/about' ? 'about-recovery' : null;
-        try {
-          const needsCharts = path === '/' || path === '/dashboard' || path.startsWith('/users/') || path.startsWith('/admin');
-          await Promise.all([
-            ...(needsCharts ? [loadPageModule('chart.min')] : []),
-            ...(module ? [loadPageModule(module)] : []),
-          ]);
-        } catch (error) { if (!routeSignal.aborted) document.getElementById('app-main').textContent = error.message; return; }
-        if (routeSignal.aborted) return;
+      const main = document.getElementById('app-main');
+      const [name, props = {}] = pageFor(path);
+      const needsCharts = path === '/' || path === '/dashboard' || path.startsWith('/users/') || path.startsWith('/admin');
+      let component;
+      try {
+        [component] = await Promise.all([
+          name && components[`../pages/${name}.svelte`]().then(module => module.default),
+          needsCharts && loadChartLibrary(),
+        ]);
+        sessionStorage.removeItem(RELOADED);
+      } catch (error) {
+        if (!routeSignal.aborted && !await reloadAfterUpgrade(routeSignal) && !routeSignal.aborted) main.textContent = error.message;
+        return;
+      }
+      if (routeSignal.aborted) return;
+      if (component) {
+        try { window.JellyTrackUI.page(component, main, { app, ...props }); }
+        catch (error) { main.textContent = error.message; }
+        return;
       }
 
-      const main = document.getElementById('app-main');
-      const page = { main, api: API, utils: Utils, i18n: I18n, signal: State.pageController.signal, user: State.user, toast: Toast, navigate: (url, replace = false) => Router.navigate(url, replace), cleanup: fn => State.pageCleanups.push(fn) };
-      const icon = name => window.JellyTrackNavigation.icon(name);
-
-      if (path === '/accounts') window.AccountsUI.render(main, { API, State, Utils, I18n, Router });
+      const icon = glyph => window.JellyTrackNavigation.icon(glyph);
+      if (path === '/setup') this.navigate('/', true);
       else if (path === '/login') window.JellyTrackUI.login(main, { API, Auth, I18n, Theme, State, Toast, Router, icon });
-      else if (path === '/setup') this.navigate('/', true);
-      else if (path === '/setup/go') renderSetup(app);
-      else if (path === '/about') window.JellyTrackAbout.render(main, { i18n: I18n, escape: Utils.escapeHtml, locale: State.locale, version: State.navigation.appVersion });
-      else if (path === '/newsletter') renderNewsletter(app);
-      else if (path === '/users') window.UsersUI.render(main, { API, State, Utils, I18n, Router, Toast });
-      else if (path.startsWith('/users/')) window.ProfileUI.render(main, path.split('/')[2], { API, State, Utils, I18n, Router, Toast, Modal });
-      else if (path.startsWith('/wrapped/')) renderWrapped(app, path.split('/')[2]);
-      else if (path === '/recent' || path === '/media' || path.startsWith('/media/')) window.MediaUI.render(main, path, { API, State, Utils, I18n, Router, Toast, ChartHelper, Modal });
-      else if (path === '/logs') window.JellyTrackHistory.mount({ ...page, navigation: State.navigation });
-      else if (path.startsWith('/settings/')) window.JellyTrackSettings.mount(page, path.slice('/settings/'.length));
-      else if (path === '/admin/maintenance') renderMaintenance(app);
-      else if (path.startsWith('/admin/')) window.JellyTrackAdmin.mount(page, path.slice('/admin/'.length));
-      else renderDashboard(app);
+      else if (path === '/accounts') window.JellyTrackUI.accounts(main, { API, State, Utils, I18n, Router });
+      else if (path === '/users') window.JellyTrackUI.users(main, { API, State, Utils, I18n, Router, Toast });
+      else if (path === '/about') window.JellyTrackUI.about(main, { i18n: I18n, escape: Utils.escapeHtml, locale: State.locale, version: State.navigation.appVersion });
+      else this.renderSettings(main, path.slice('/settings/'.length), icon);
+    },
+
+    renderSettings(main, name, icon) {
+      if (SETTINGS_ALIASES.includes(name)) { this.navigate('/settings/jellyfin', true); return; }
+      const context = { main, api: API, utils: Utils, i18n: I18n, signal: State.pageController.signal, user: State.user, toast: Toast, navigate: (url, replace = false) => Router.navigate(url, replace), cleanup: fn => State.pageCleanups.push(fn) };
+      if (name === 'dataBackups') window.JellyTrackUI.backups(main, { ...context, icon });
+      else void window.JellyTrackUI.settings(main, { ...context, page: name === 'plugin' ? 'jellyfin' : name });
     },
   };
 

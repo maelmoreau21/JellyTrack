@@ -116,7 +116,7 @@ pub(super) async fn exchange_and_verify_oidc(
         && let Some(ref userinfo_url) = discovery.userinfo_endpoint
         && let Ok(Ok(userinfo_claims)) = tokio::time::timeout(
             m.oidc_timeout,
-            fetch_userinfo(&m.http_client, userinfo_url, &token.access_token),
+            fetch_userinfo(&m.http_client, userinfo_url, &token.access_token, &jwks),
         )
         .await
     {

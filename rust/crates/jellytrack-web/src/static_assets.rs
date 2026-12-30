@@ -1,6 +1,4 @@
 //! Embedded Svelte 5 static assets, pre-compressed cache, SPA fallback, and security headers.
-//!
-//! Mirrors Go's `web/assets.go` and `web/static.go`.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -172,11 +170,15 @@ fn serve_precompressed(req: &Request, url_path: &str, asset: &PrecompressedAsset
     };
 
     let cache_control = asset_cache_control(url_path);
+    // A proxy that compresses marks the tag as weak (`W/"..."`).
     let not_modified = req
         .headers()
         .get(IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|inm| inm.split(',').any(|tag| tag.trim() == etag_str));
+        .is_some_and(|inm| {
+            inm.split(',')
+                .any(|tag| tag.trim().trim_start_matches("W/") == etag_str)
+        });
 
     let mut resp = if not_modified {
         StatusCode::NOT_MODIFIED.into_response()
@@ -310,7 +312,8 @@ fn sanitize_relative_path(raw: &str) -> Option<PathBuf> {
     }
 }
 
-/// Returns the `Cache-Control` header matching Go's `assetCacheControl(urlPath)`.
+/// Returns the `Cache-Control` header of an asset: only fingerprinted names are kept
+/// for good, so an old script never pairs with a new release.
 pub fn asset_cache_control(url_path: &str) -> &'static str {
     let is_bootstrap_js = url_path.starts_with("/_app/jellytrack-start.")
         && Path::new(url_path)
@@ -354,7 +357,7 @@ pub async fn spa_fallback(req: Request) -> Response {
 
 /// Axum middleware applying JellyTrack's standard browser security headers.
 ///
-/// Matches Go's `web/static.go:securityHeaders` byte-for-byte.
+/// Scripts and styles come from bundled files only.
 pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
@@ -396,7 +399,7 @@ mod tests {
     use super::asset_cache_control;
 
     #[test]
-    fn cache_control_matches_go_rules() {
+    fn only_fingerprinted_assets_are_cached_for_good() {
         assert_eq!(
             asset_cache_control("/_app/immutable/chunks/abc.js"),
             "public, max-age=31536000, immutable"

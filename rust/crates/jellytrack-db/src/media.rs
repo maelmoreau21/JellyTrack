@@ -1,6 +1,4 @@
 //! SQL fragments over the media catalogue shared by every domain crate.
-//!
-//! Mirrors Go's `internal/media` (`media.go`, `library_name.go`, `parent_match.go`).
 
 use jellytrack_core::config::DatabaseDriver;
 
@@ -88,7 +86,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn excluded_libraries_clause_matches_go_for_both_drivers() {
+    fn excluded_libraries_clause_for_both_drivers() {
         let sqlite = excluded_libraries_clause(DatabaseDriver::Sqlite, "m");
         assert!(sqlite.starts_with(r#"(m."libraryName" IS NULL OR m."libraryName" NOT IN"#));
         assert!(sqlite.contains("json_each"));

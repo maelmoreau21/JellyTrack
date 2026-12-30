@@ -37,7 +37,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # 2. Setup QEMU pour la cross-compilation multi-architecture
+      # 2. QEMU exécute l'étape finale de l'image ARM ; le binaire est compilé sans émulation
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:

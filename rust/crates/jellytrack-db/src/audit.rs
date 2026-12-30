@@ -1,6 +1,4 @@
 //! Administrative and authentication audit entries (`"AdminAuditLog"`).
-//!
-//! Mirrors Go's `security.LogAudit`.
 
 use chrono::Utc;
 use jellytrack_core::security::generate_audit_id;

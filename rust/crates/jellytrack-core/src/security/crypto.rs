@@ -34,7 +34,7 @@ pub fn generate_hex_token(byte_len: usize) -> String {
     encode_hex(&generate_random_bytes(byte_len))
 }
 
-/// Generates a 16-byte (32 lowercase hex chars) audit record identifier matching Go's `LogAudit`.
+/// Generates a 16-byte (32 lowercase hex chars) audit record identifier.
 pub fn generate_audit_id() -> String {
     generate_hex_token(16)
 }

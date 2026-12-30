@@ -1,7 +1,4 @@
 //! Shared recursive CTE builders, filter clauses, and cross-server availability lookup.
-//!
-//! Mirrors Go's `recoveredMediaBase`, `recoveredMediaDetailBase`, `recoveredMediaFilters`,
-//! and `mediaAvailability`.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -273,8 +270,6 @@ const SHARED_PROVIDERS: [&str; 5] = [
 ];
 
 /// Resolves all servers carrying the same work (matched by external provider IDs).
-///
-/// Mirrors Go's `Handler.mediaAvailability`.
 pub async fn media_availability(
     state: &AppState,
     principal: Option<&Principal>,

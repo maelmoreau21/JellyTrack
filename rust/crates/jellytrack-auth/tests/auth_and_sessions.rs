@@ -2,12 +2,10 @@
 
 //! Integration tests for local admin authentication, sessions, cookies, CSRF,
 //! origin validation, role middleware, identity resolution, and account linking.
-//!
-//! Mirrors Go's `auth_test.go`, `accounts_test.go`, `identity_test.go`,
-//! `settings_resolution_test.go`, and `sso_label_test.go`.
 
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+mod common;
+
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -16,47 +14,17 @@ use axum::middleware;
 use axum::routing::get;
 use chrono::{Duration, Utc};
 use jellytrack_auth::{
-    AdminPrincipal, AuthManager, EnvLookup, Principal, SESSION_COOKIE_NAME, detect_base_url_with,
-    global_identity_allowed_with, linked_accounts, require_admin, require_auth, resolve_account,
-    same_origin_with, stable_user_id, strong_password,
+    AdminPrincipal, AuthManager, Principal, SESSION_COOKIE_NAME, detect_base_url_with,
+    extract_cookie, global_identity_allowed_with, linked_accounts, require_admin, require_auth,
+    resolve_account, same_origin_with, stable_user_id, strong_password,
 };
 use jellytrack_core::requestip::PeerInfo;
+use jellytrack_db::testdb::TEST_POSTGRES_URL_ENV;
 use jellytrack_db::{TestDatabase, format_utc};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
-#[derive(Clone, Default)]
-struct TestEnv {
-    vars: Arc<RwLock<HashMap<String, String>>>,
-}
-
-impl TestEnv {
-    fn new(pairs: &[(&str, &str)]) -> Self {
-        let map: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        Self {
-            vars: Arc::new(RwLock::new(map)),
-        }
-    }
-
-    fn set(&self, key: &str, value: &str) {
-        self.vars
-            .write()
-            .unwrap()
-            .insert(key.to_owned(), value.to_owned());
-    }
-
-    fn remove(&self, key: &str) {
-        self.vars.write().unwrap().remove(key);
-    }
-
-    fn lookup(&self) -> EnvLookup {
-        let vars = Arc::clone(&self.vars);
-        Arc::new(move |key: &str| vars.read().unwrap().get(key).cloned())
-    }
-}
+use common::{TestEnv, cookie_pair_from_set_cookie, find_set_cookie};
 
 async fn test_manager() -> (Arc<AuthManager>, TestDatabase, TestEnv) {
     let tdb = TestDatabase::sqlite_memory().await.unwrap();
@@ -79,25 +47,6 @@ async fn body_json(resp: axum::response::Response) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-fn find_set_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    let prefix = format!("{name}=");
-    headers
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .find(|s| s.starts_with(&prefix))
-        .map(str::to_owned)
-}
-
-fn cookie_pair_from_set_cookie(set_cookie: &str) -> String {
-    set_cookie
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
-
 #[test]
 fn stable_user_id_preserves_distinct_users_and_handles_short_ids() {
     assert_ne!(
@@ -109,7 +58,7 @@ fn stable_user_id_preserves_distinct_users_and_handles_short_ids() {
 }
 
 #[test]
-fn strong_password_policy_matches_go() {
+fn strong_password_policy_requires_length_and_three_classes() {
     assert!(strong_password("admin", "A-strong-passphrase-2026!"));
     assert!(!strong_password("admin", "short1!"));
     assert!(!strong_password("admin", "alllowercaseletters"));
@@ -482,6 +431,59 @@ async fn auth_metadata_endpoints_and_sso_label_exposure() {
     assert_eq!(sess_data["user"]["name"], "testuser");
     assert_eq!(sess_data["user"]["role"], "user");
     assert_eq!(sess_data["user"]["isAdmin"], false);
+}
+
+#[tokio::test]
+async fn session_expiry_is_rfc3339_on_both_databases() {
+    let mut databases = vec![TestDatabase::sqlite_memory().await.unwrap()];
+    databases.extend(
+        TestDatabase::postgres_from_env(TEST_POSTGRES_URL_ENV)
+            .await
+            .unwrap(),
+    );
+    for tdb in databases {
+        let env = TestEnv::new(&[("JELLYTRACK_SECRET", "0123456789abcdef0123456789abcdef")]);
+        let mgr = Arc::new(AuthManager::with_env(tdb.db().clone(), env.lookup()));
+        let (cookie, _, _) = mgr
+            .create_session_identity(Principal::new("alice", "user"), false, None, "", false)
+            .await
+            .unwrap();
+        let request = Request::builder()
+            .uri("/api/auth/session")
+            .header(header::COOKIE, cookie_pair_from_set_cookie(&cookie))
+            .body(Body::empty())
+            .unwrap();
+        let session = body_json(mgr.router().oneshot(request).await.unwrap()).await;
+        let expires = session["expires"].as_str().unwrap();
+        assert!(expires.contains('T') && expires.ends_with('Z'), "{expires}");
+        tdb.close().await.unwrap();
+    }
+}
+
+#[test]
+fn a_cookie_is_found_beside_an_accented_one() {
+    // Applications sharing the host name share their cookies, whatever the port.
+    for other in ["ville=Orléans".as_bytes(), b"ville=Orl\xe9ans"] {
+        let mut headers = HeaderMap::new();
+        let line = [other, b"; jellytrack_session=abc"].concat();
+        headers.insert(header::COOKIE, HeaderValue::from_bytes(&line).unwrap());
+        let found = extract_cookie(&headers, SESSION_COOKIE_NAME);
+        assert_eq!(found.as_deref(), Some("abc"));
+    }
+}
+
+#[test]
+fn origin_matches_a_host_that_names_its_default_port() {
+    let accepted = |origin: &'static str, host: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        same_origin_with(&headers, host, "192.0.2.1:1000", |_| None)
+    };
+    assert!(accepted("https://example.com", "example.com:443"));
+    assert!(accepted("http://example.com:80", "example.com:80"));
+    assert!(accepted("http://[::1]:3000", "[::1]:3000"));
+    assert!(!accepted("https://example.com", "example.com:8443"));
+    assert!(!accepted("https://example.com", ""));
 }
 
 #[tokio::test]

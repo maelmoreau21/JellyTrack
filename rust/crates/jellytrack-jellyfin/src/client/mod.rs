@@ -1,6 +1,6 @@
 //! Bounded, SSRF-hardened Jellyfin HTTP API client.
 //!
-//! Mirrors Go's `internal/jellyfin/client.go`: refuses URL credentials,
+//! Refuses URL credentials,
 //! never follows credential-bearing redirects, disables system HTTP proxies,
 //! validates resolved IP addresses against cloud metadata / prohibited ranges
 //! and `REQUIRE_TLS_UPSTREAM`, and caps response payloads at 16 MiB.

@@ -377,8 +377,7 @@ async fn issue_provider_session(
     resp
 }
 
-/// Parses a single JSON value from `bytes`, rejecting trailing non-whitespace tokens
-/// (matching Go's double `dec.Decode` check in `login`).
+/// Parses a single JSON value from `bytes`, rejecting trailing non-whitespace tokens.
 fn parse_strict_json<T: for<'de> Deserialize<'de>>(bytes: &Bytes) -> Result<T, serde_json::Error> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
     let value = T::deserialize(&mut de)?;

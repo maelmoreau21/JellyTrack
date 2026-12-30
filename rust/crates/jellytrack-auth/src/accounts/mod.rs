@@ -1,8 +1,7 @@
 //! Voluntary personal account linking, one-time ownership proofs, and unlinking.
 //!
-//! Mirrors Go's `internal/auth/accounts.go`. Linked accounts are strictly explicit
-//! associations via `"PersonAccount"` (never name/email matches), and permissions
-//! remain strictly those of the active session.
+//! Linked accounts are strictly explicit associations via `"PersonAccount"` (never
+//! name/email matches), and permissions remain strictly those of the active session.
 
 mod link;
 
@@ -56,8 +55,6 @@ pub fn proof_hash(value: &str) -> String {
 
 /// Returns all accounts explicitly linked to `principal`'s current account (including
 /// the current account itself).
-///
-/// Mirrors Go's `LinkedAccounts`.
 pub async fn linked_accounts(
     db: &Database,
     principal: &Principal,

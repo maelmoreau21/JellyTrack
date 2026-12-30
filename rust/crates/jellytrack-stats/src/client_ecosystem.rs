@@ -1,6 +1,4 @@
 //! Client application ecosystem helpers.
-//!
-//! Mirrors Go's `internal/stats/client_ecosystem.go`.
 
 use serde::{Deserialize, Serialize};
 

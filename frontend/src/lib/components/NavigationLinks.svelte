@@ -12,6 +12,7 @@
       links.push(['library','/media','film'], ['recentlyAdded','/recent','sparkles']);
       if (uid && context.wrappedVisible) links.push(['myWrapped','/wrapped/me?combined=1','gift']);
     }
+    if (context.newsletterVisible) links.splice(links.findIndex(([key]) => key === 'recentlyAdded') + 1, 0, ['newsletter','/newsletter','calendar']);
     return links;
   });
 </script>

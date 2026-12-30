@@ -1,6 +1,4 @@
 //! Plugin API key rotation, telemetry normalization, and the settings events depend on.
-//!
-//! Mirrors Go's `internal/settings/settings.go` and `internal/settings/telemetry.go`.
 
 pub mod event_settings;
 pub mod keys;

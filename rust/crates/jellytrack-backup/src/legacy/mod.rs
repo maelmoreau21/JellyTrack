@@ -8,14 +8,13 @@ mod postgres;
 mod sqlite;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use jellytrack_db::{Database, parse_time};
+use jellytrack_db::{Database, api_time, parse_time};
 use serde_json::{Map, Value};
 
 use crate::error::{BackupError, BackupResult};
 use crate::settings::{
     json_to_string_list, restore_global_settings_postgres, restore_global_settings_sqlite,
 };
-use crate::snapshot::normalize_started_at;
 
 const LEGACY_TABLE_SPECS: &[(&str, &[&str])] = &[
     ("servers", &["id"]),
@@ -64,7 +63,6 @@ pub(crate) async fn restore_legacy(
 
             sqlite::clear_tables(&mut tx).await?;
             sqlite::insert_legacy(&mut tx, db_data, settings_obj).await?;
-            normalize_started_at(&mut tx).await?;
 
             tx.commit()
                 .await
@@ -188,6 +186,11 @@ pub(super) fn null_string_val(row: &Map<String, Value>, key: &str) -> Option<Str
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+/// Instant as the UTC text that SQLite date filters compare.
+pub(super) fn time_text(row: &Map<String, Value>, key: &str) -> Option<String> {
+    null_string_val(row, key).map(api_time)
 }
 
 pub(super) fn int_val(row: &Map<String, Value>, key: &str, fallback: i64) -> i64 {

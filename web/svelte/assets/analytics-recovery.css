@@ -190,3 +190,10 @@ body.navigation-dashboard #app-main{padding:24px 32px;max-width:none}
 @media(max-width:767px){body.navigation-dashboard #app-main{padding:16px}}
 @media(max-width:767px){.rewind-hero{height:224px;padding:16px}.rewind-content{padding:16px;gap:32px}.rewind-metric{padding:24px}.rewind-metric strong{font-size:30px}.rewind-rank{font-size:30px}.rewind-media-title h3{font-size:18px}}
 @media(min-width:768px) and (max-width:1023px){.rewind-content{padding:32px}}
+@media(max-width:639px){
+  .rewind-podium-item{gap:12px;padding:12px}
+  .rewind-rank{width:22px;font-size:24px}
+  .rewind-poster{width:48px;height:72px}
+  .rewind-media-title h3{font-size:16px;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+  .rewind-podium-item>strong:last-child{font-size:16px}
+}

@@ -1,7 +1,4 @@
 //! Dynamic cross-driver SQL row scanning and media normalization helpers.
-//!
-//! Mirrors Go's `Handler.recoveredRows`, `mediaNumber`, `mediaString`,
-//! `mediaQuality`, and `historicalLibraryKey`.
 
 use std::convert::identity;
 
@@ -70,7 +67,7 @@ macro_rules! bind_args {
 }
 
 /// Executes a dynamic SQL query across SQLite or PostgreSQL and converts each row
-/// into a JSON object map matching Go's `recoveredRows` contract.
+/// into a JSON object map.
 pub async fn query_json_rows(
     db: &Database,
     raw_sql: &str,
@@ -397,7 +394,7 @@ pub fn media_quality(raw: &str) -> &'static str {
     }
 }
 
-/// Normalizes a library display name into a historical grouping key matching Go's `historicalLibraryKey`.
+/// Normalizes a library display name into the key that groups its spellings.
 pub fn historical_library_key(value: &str) -> String {
     let normalized: String = value
         .trim()

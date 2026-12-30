@@ -7,7 +7,7 @@ export type ApiRequestOptions = Omit<RequestInit, 'body'> & { body?: BodyInit | 
 // Reads must answer quickly; mutations get a longer bound.
 const GET_TIMEOUT_MS = 30000;
 const MUTATION_TIMEOUT_MS = 120000;
-// Work on the whole database or library: same limit as the Go server (allowLongRequest).
+// Work on the whole database or library: same limit as the server.
 const LONG_TIMEOUT_MS = 30 * 60000;
 const LONG_REQUEST = /^\/api\/(backup\/|sync$|me\/server\/sync$|admin\/(consolidate-history|integrity-cleanup|repair-library-names|cleanup-unassigned-history|users\/sync-deleted)$)/;
 export function createAPI(state: ApiState, updateUserUI: () => unknown, navigate: (path: string) => unknown) {

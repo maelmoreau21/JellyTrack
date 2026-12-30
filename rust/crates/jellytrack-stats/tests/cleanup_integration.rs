@@ -1,6 +1,4 @@
 //! SQLite integration tests for `jellytrack_stats::cleanup`.
-//!
-//! Mirrors Go's `internal/cleanup/cleanup_test.go`.
 
 use chrono::{Duration, TimeZone, Utc};
 use jellytrack_db::testdb::TEST_POSTGRES_URL_ENV;

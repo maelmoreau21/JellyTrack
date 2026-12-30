@@ -1,6 +1,6 @@
 //! Client IP resolution with strict trusted-proxy CIDR enforcement.
 //!
-//! Mirrors Go's `internal/requestip/ip.go`. Forwarding headers (`X-Forwarded-For`,
+//! Forwarding headers (`X-Forwarded-For`,
 //! `X-Real-IP`) are ignored unless proxy trust is explicitly enabled AND the
 //! immediate TCP peer belongs to `TRUSTED_PROXY_CIDRS`.
 
@@ -84,7 +84,7 @@ where
 /// Groups IPv6 addresses into `/64` subscriber prefixes for rate limiting,
 /// leaving IPv4 addresses and non-IP values unchanged.
 pub fn rate_limit_key(ip: &str) -> String {
-    // Strip optional IPv6 zone suffix (e.g. `%eth0`) to match Go's `WithZone("")`.
+    // Strip optional IPv6 zone suffix (e.g. `%eth0`): it is not part of the subscriber prefix.
     let candidate = ip.split('%').next().unwrap_or(ip);
     let Ok(addr) = candidate.parse::<IpAddr>() else {
         return ip.to_owned();

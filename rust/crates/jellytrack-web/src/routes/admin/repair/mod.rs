@@ -1,7 +1,5 @@
 //! SQLite library-name & resolution repair (`POST /api/admin/repair-library-names`)
 //! and encrypted pre-repair backup download (`GET /api/admin/library-repair-backup/{name}`).
-//!
-//! Mirrors Go's `internal/api/library_repair.go`.
 
 mod planner;
 
@@ -14,7 +12,7 @@ use axum::Extension;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use chrono::{Timelike as _, Utc};
 use jellytrack_auth::Principal;
 use jellytrack_backup::{
@@ -28,7 +26,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tracing::{info, warn};
 
 use crate::audit::record_audit;
-use crate::responses::{json_error, json_response};
+use crate::responses::{file_response, json_error, json_response};
 use crate::state::AppState;
 
 use planner::{LibraryRepairPlan, apply_library_repair, plan_library_repair};
@@ -318,11 +316,9 @@ pub async fn download_library_repair_backup(AxumPath(name): AxumPath<String>) ->
         return json_error(StatusCode::NOT_FOUND, "Sauvegarde introuvable.");
     }
 
-    let Ok(contents) = tokio::fs::read(&path).await else {
+    let Ok(mut response) = file_response(&path).await else {
         return json_error(StatusCode::NOT_FOUND, "Sauvegarde introuvable.");
     };
-
-    let mut response = (StatusCode::OK, contents).into_response();
     let headers = response.headers_mut();
     if let Ok(disp) = HeaderValue::from_str(&format!(r#"attachment; filename="{name}""#)) {
         headers.insert(CONTENT_DISPOSITION, disp);

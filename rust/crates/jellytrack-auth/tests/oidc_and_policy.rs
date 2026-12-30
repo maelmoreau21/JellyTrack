@@ -8,9 +8,8 @@
 //! Integration tests for Jellyfin login policy, OIDC PKCE/state/nonce/JWKS
 //! signature verification, group claims, display-name impersonation protection,
 //! and stale session revocation.
-//!
-//! Mirrors Go's `login_policy_test.go`, `oidc_impersonation_test.go`,
-//! `oidc_name_test.go`, `oidc_policy_test.go`, and `session_check_test.go`.
+
+mod common;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -20,13 +19,11 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::routing::{get, post};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{Duration, Utc};
 use jellytrack_auth::{
-    AuthError, AuthManager, EnvLookup, OIDC_FLOW_COOKIE, Principal, SESSION_COOKIE_NAME,
-    authenticate_local, extract_groups_from_claims, oidc_account_name_with,
-    oidc_identity_proven_with, oidc_profile_name, pkce_s256_challenge, revoke_stale_sessions_with,
+    AuthError, AuthManager, OIDC_FLOW_COOKIE, Principal, SESSION_COOKIE_NAME, authenticate_local,
+    extract_groups_from_claims, oidc_account_name_with, oidc_identity_proven_with,
+    oidc_profile_name, pkce_s256_challenge, revoke_stale_sessions_with,
 };
 use jellytrack_core::requestip::PeerInfo;
 use jellytrack_db::TestDatabase;
@@ -34,51 +31,13 @@ use jellytrack_jellyfin::client::{
     AuthenticatedUser, AuthenticatedUserPolicy, LDAP_AUTHENTICATION_PROVIDER,
     LOCAL_AUTHENTICATION_PROVIDER,
 };
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use rsa::PrivateKey;
-use rsa::pkcs1::EncodeRsaPrivateKey as _;
-use rsa::traits::PublicKeyParts as _;
 use serde_json::{Map, Value, json};
-use tokio::net::TcpListener;
 use tower::ServiceExt as _;
 
-#[derive(Clone, Default)]
-struct TestEnv {
-    vars: Arc<RwLock<HashMap<String, String>>>,
-}
-
-impl TestEnv {
-    fn new(pairs: &[(&str, &str)]) -> Self {
-        let map: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        Self {
-            vars: Arc::new(RwLock::new(map)),
-        }
-    }
-
-    fn set(&self, key: &str, value: &str) {
-        self.vars
-            .write()
-            .unwrap()
-            .insert(key.to_owned(), value.to_owned());
-    }
-
-    fn lookup(&self) -> EnvLookup {
-        let vars = Arc::clone(&self.vars);
-        Arc::new(move |key: &str| vars.read().unwrap().get(key).cloned())
-    }
-}
-
-async fn spawn_mock_server(router: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, router).await;
-    });
-    format!("http://{addr}")
-}
+use common::{
+    TestEnv, TestRsaSigner, cookie_pair_from_set_cookie, find_set_cookie, finish_oidc_login,
+    spawn_idp, spawn_mock_server,
+};
 
 fn policy_user(provider: &str, disabled: bool, admin: bool) -> AuthenticatedUser {
     AuthenticatedUser {
@@ -94,104 +53,6 @@ fn policy_user(provider: &str, disabled: bool, admin: bool) -> AuthenticatedUser
     }
 }
 
-struct TestRsaSigner {
-    encoding_key: EncodingKey,
-    n_b64: String,
-    e_b64: String,
-}
-
-impl TestRsaSigner {
-    fn generate() -> Self {
-        let private_key = PrivateKey::new(&mut rand::rng(), 2048).unwrap();
-        let der = private_key.to_pkcs1_der().unwrap();
-        let encoding_key = EncodingKey::from_rsa_der(der.as_bytes());
-        let n_b64 = URL_SAFE_NO_PAD.encode(private_key.n().to_be_bytes_trimmed_vartime());
-        let e_b64 = URL_SAFE_NO_PAD.encode(private_key.e().to_be_bytes_trimmed_vartime());
-        Self {
-            encoding_key,
-            n_b64,
-            e_b64,
-        }
-    }
-
-    fn jwks_json(&self) -> Value {
-        json!({
-            "keys": [{
-                "kty": "RSA",
-                "kid": "key1",
-                "use": "sig",
-                "alg": "RS256",
-                "n": self.n_b64,
-                "e": self.e_b64,
-            }]
-        })
-    }
-
-    fn sign(&self, claims: &Value) -> String {
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some("key1".to_owned());
-        encode(&header, claims, &self.encoding_key).unwrap()
-    }
-}
-
-fn find_set_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    let prefix = format!("{name}=");
-    headers
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .find(|s| s.starts_with(&prefix))
-        .map(str::to_owned)
-}
-
-fn cookie_pair_from_set_cookie(set_cookie: &str) -> String {
-    set_cookie
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
-
-/// Identity provider whose token carries `claims`, completed with the standard ones
-/// expected by a `state.nonce.verifier` flow.
-async fn spawn_idp(signer: &TestRsaSigner, mut claims: Value, userinfo: Option<Value>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let issuer = format!("http://{}", listener.local_addr().unwrap());
-    claims["iss"] = json!(issuer);
-    claims["aud"] = json!("test-client");
-    claims["exp"] = json!((Utc::now() + Duration::hours(1)).timestamp());
-    claims["iat"] = json!(Utc::now().timestamp());
-    claims["nonce"] = json!("nonce");
-
-    let mut discovery = json!({
-        "issuer": issuer,
-        "authorization_endpoint": format!("{issuer}/authorize"),
-        "token_endpoint": format!("{issuer}/token"),
-        "jwks_uri": format!("{issuer}/jwks"),
-        "id_token_signing_alg_values_supported": ["RS256"]
-    });
-    if userinfo.is_some() {
-        discovery["userinfo_endpoint"] = json!(format!("{issuer}/userinfo"));
-    }
-    let token = json!({
-        "access_token": "opaque",
-        "token_type": "Bearer",
-        "id_token": signer.sign(&claims)
-    });
-
-    let reply = |body: Value| move || std::future::ready(axum::Json(body.clone()));
-    let router = Router::new()
-        .route("/.well-known/openid-configuration", get(reply(discovery)))
-        .route("/jwks", get(reply(signer.jwks_json())))
-        .route("/token", post(reply(token)))
-        .route("/userinfo", get(reply(userinfo.unwrap_or_default())));
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, router).await;
-    });
-    issuer
-}
-
 #[test]
 fn pkce_s256_matches_rfc7636_test_vector() {
     // RFC 7636 Appendix B
@@ -201,7 +62,7 @@ fn pkce_s256_matches_rfc7636_test_vector() {
 }
 
 #[test]
-fn extract_groups_from_claims_matches_go_rules() {
+fn group_claims_are_read_without_inventing_memberships() {
     let claims: Map<String, Value> = serde_json::from_value(json!({
         "groups": ["jellyfin-users", "media"],
         "https://goauthentik.io/groups": ["authentik-admins"],
@@ -1407,20 +1268,9 @@ async fn unsigned_userinfo_cannot_supply_the_missing_username_claim() {
         ("OIDC_CLIENT_ID", "test-client"),
         ("OIDC_USERNAME_CLAIM", "uid"),
     ]);
-    let app = Arc::new(AuthManager::with_env(tdb.db().clone(), env.lookup())).router();
-
-    let request = Request::builder()
-        .uri("/api/auth/callback/oidc?state=state&code=code")
-        .header(header::HOST, "localhost")
-        .header(
-            header::COOKIE,
-            format!("{OIDC_FLOW_COOKIE}=state.nonce.verifier"),
-        )
-        .body(Body::empty())
-        .unwrap();
-    let response = app.oneshot(request).await.unwrap();
+    let manager = Arc::new(AuthManager::with_env(tdb.db().clone(), env.lookup()));
     assert_eq!(
-        response.headers()[header::LOCATION],
+        finish_oidc_login(manager).await,
         "/login?error=AccessDenied"
     );
 }
@@ -1501,7 +1351,10 @@ async fn stale_jellyfin_sessions_are_revoked() {
         .await
         .unwrap();
     assert_eq!(r1.revoked, 0);
-    assert_ne!(r1.errors, Vec::<String>::new());
+    assert_eq!(
+        r1.errors,
+        ["server s1: Jellyfin returned HTTP 500 for /Users"]
+    );
 
     // Empty account list revokes nothing
     *status_slot.write().unwrap() = StatusCode::OK;

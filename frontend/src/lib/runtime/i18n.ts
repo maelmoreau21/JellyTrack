@@ -10,6 +10,10 @@ function resolve(dictionary: TranslationDictionary, path: string): TranslationVa
   return path.split('.').reduce<TranslationValue | undefined>((value, key) =>
     value && typeof value === 'object' ? (value as TranslationDictionary)[key] : undefined, dictionary);
 }
+function fill(text: string, params: Record<string, string | number | boolean>): string {
+  for (const [key, replacement] of Object.entries(params)) text = text.replaceAll(`{${key}}`, () => String(replacement));
+  return text;
+}
 export function createI18n(state: LocaleState, renderNavigation: () => unknown, navigate: (path: string, replace: boolean, force: boolean) => unknown) {
   return {
     async init() {
@@ -41,10 +45,17 @@ export function createI18n(state: LocaleState, renderNavigation: () => unknown, 
       let value = resolve(state.translations, path);
       if (value === undefined) value = resolve(state.fallbackTranslations, path);
       if (value === undefined) return defaultValue || '';
-      if (typeof value === 'string') {
-        for (const [key, replacement] of Object.entries(params)) value = value.replaceAll(`{${key}}`, () => String(replacement));
-      }
-      return value;
+      return typeof value === 'string' ? fill(value, params) : value;
+    },
+    /** Text of a counted thing: the value of the key has one entry per plural form of its language. */
+    tn(path: string, amount: number | string | null | undefined, params: Record<string, string | number> = {}): string {
+      const count = Number(amount) || 0;
+      const own = resolve(state.translations, path);
+      const value = own ?? resolve(state.fallbackTranslations, path);
+      // A text borrowed from French follows the French rules.
+      const rules = new Intl.PluralRules(own === undefined ? 'fr' : state.locale);
+      const forms = value && typeof value === 'object' ? value as TranslationDictionary : { other: value ?? '' };
+      return fill(String(forms[rules.select(count)] ?? forms.other ?? ''), { count: new Intl.NumberFormat(state.locale).format(count), ...params });
     },
     applyTranslationsToDOM() {
       for (const [attribute, target] of [['data-i18n', null], ['data-i18n-placeholder', 'placeholder'], ['data-i18n-aria-label', 'aria-label']] as const) {

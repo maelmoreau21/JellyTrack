@@ -6,12 +6,12 @@
   const ui = (key: string) => String(i18n.t('ui.' + key));
   const features = $derived(i18n.t('about.featuresList'));
   const stack = $derived([
-    ['server', 'Go', '1.27', ui('nativeHttpServerAndStandaloneBinary')],
-    ['palette', 'SvelteKit / Svelte', '5.61', ui('compiledInterfaceEmbeddedInTheBinary')],
+    ['server', 'Rust / Axum', '0.8.9', ui('nativeHttpServerAndStandaloneBinary')],
+    ['palette', 'SvelteKit / Svelte', '5.63', ui('compiledInterfaceEmbeddedInTheBinary')],
     ['database', 'SQLite / PostgreSQL', '', ui('persistentStorageAndSqlMigrations')],
-    ['chart', 'Chart.js', '4.6.3', ui('interactiveChartLibrary')],
-    ['shield', 'Go OIDC / Sessions', '3.22.0', ui('jellyfinAndOpenidConnectAuthentication')],
-    ['clock', 'Go Scheduler', '', text('techCron')]
+    ['chart', 'Chart.js', '4.6.4', ui('interactiveChartLibrary')],
+    ['shield', 'OpenID Connect / Sessions', '', ui('jellyfinAndOpenidConnectAuthentication')],
+    ['clock', 'Tokio', '1.55', text('techCron')]
   ]);
 </script>
 
@@ -41,7 +41,7 @@
       <a href="https://jellyfin.org" target="_blank" rel="noopener noreferrer"><AboutIcon name="play" />{text('jellyfinLink')}<AboutIcon name="external" /></a>
     </div><p class="about-historical-credit">{text('openSourceNote')}</p></div>
   </section>
-  <details class="about-historical-extras"><summary>{String(i18n.t('nav.goExtras'))}</summary><ul>
+  <details class="about-historical-extras"><summary>{String(i18n.t('nav.serverExtras'))}</summary><ul>
     <li>{ui('standaloneExecutionNoNodeJsServiceOr')}</li>
     <li>{ui('sqliteOrPostgresqlStorageWithAutomaticMigrations')}</li>
     <li>{ui('secureSessionsCsrfAndSsrfProtectionsAnd')}</li>

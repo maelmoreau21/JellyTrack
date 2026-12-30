@@ -1,7 +1,4 @@
 //! Integration tests for `/api/history`, `/api/logs/export` and their enrichment.
-//!
-//! Mirrors Go's `history_handlers_test.go`, `history_recovery_test.go`,
-//! `history_export_test.go`, and `history_audio_parity_test.go`.
 
 mod support;
 

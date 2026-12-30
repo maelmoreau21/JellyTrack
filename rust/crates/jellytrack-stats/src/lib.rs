@@ -1,8 +1,7 @@
 //! Playback statistics, analytics aggregations, history helpers, and cleanup
 //! routines for JellyTrack.
 //!
-//! Mirrors Go's `internal/stats`, `internal/history`, and `internal/cleanup`
-//! packages with full SQLite and PostgreSQL parity.
+//! Every query runs on both SQLite and PostgreSQL.
 
 pub mod analytics;
 pub mod cleanup;
@@ -35,7 +34,7 @@ pub use error::{StatsError, StatsResult};
 pub use filter::{
     AnalyticsConditions, DashboardFilter, SqlParam, TimeBounds, analytics_conditions,
     bind_postgres_query, bind_sqlite_query, configured_timezone, filter_exclusion_conditions,
-    media_type_condition, playback_conditions, time_bounds,
+    local_hour_expr, local_midnight, media_type_condition, playback_conditions, time_bounds,
 };
 pub use history::zapping_clause;
 pub use parity::{

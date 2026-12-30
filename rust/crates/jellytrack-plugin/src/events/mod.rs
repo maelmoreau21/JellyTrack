@@ -1,9 +1,8 @@
 //! Main Jellyfin plugin event ingestion handler (`POST /api/plugin/events`).
 //!
-//! Mirrors Go's `internal/plugin/events.go` including CORS, content-type and
-//! size bounds, pre-auth & post-auth rate limiting, API key & scoped `jts4.`
-//! authentication, schema version validation, multi-server & legacy identity
-//! resolution, monitor heartbeat tracking, and Axum adapter support.
+//! Covers CORS, content-type and size bounds, pre-auth & post-auth rate limiting,
+//! API key & scoped `jts4.` authentication, schema version validation, multi-server
+//! & legacy identity resolution, monitor heartbeat tracking, and Axum adapter support.
 
 mod heartbeat;
 mod ingest;
@@ -15,6 +14,7 @@ use std::time::{Duration, Instant};
 use axum::Extension;
 use axum::Router;
 use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -349,7 +349,7 @@ impl PluginHandler {
     pub fn axum_router(self: Arc<Self>) -> Router {
         Router::new()
             .route("/api/plugin/events", any(axum_plugin_events_handler))
-            // One extra byte lets slightly oversized bodies reach the audited 413 answer.
+            // One extra byte tells an oversized body from one of exactly the allowed size.
             .layer(DefaultBodyLimit::max(self.max_bytes + 1))
             .with_state(self)
     }
@@ -361,13 +361,10 @@ pub fn request_transport(
     x_forwarded_proto: Option<&str>,
     tls_group: Option<NamedGroup>,
 ) -> Transport {
-    let forwarded = if trusted_peer(remote_addr) {
-        x_forwarded_proto
+    let forwarded = trusted_peer(remote_addr)
+        && x_forwarded_proto
             .and_then(|v| v.split(',').next())
-            .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"))
-    } else {
-        false
-    };
+            .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"));
     transport_of(tls_group, forwarded)
 }
 
@@ -406,9 +403,17 @@ async fn axum_plugin_events_handler(
     peer: Option<Extension<PeerInfo>>,
     method: Method,
     headers: HeaderMap,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
 ) -> Response {
     let peer = peer.map_or_default(|Extension(peer)| peer);
-    let request = PluginRequest::from_http(&method, &headers, peer, body.to_vec());
+    let mut request = PluginRequest::from_http(&method, &headers, peer, Vec::new());
+    match body {
+        Ok(body) => request.body = body.to_vec(),
+        // Goes through the handler like any other refusal, so that it is audited.
+        Err(refused) if refused.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            request.content_length = Some(usize::MAX);
+        }
+        Err(refused) => return refused.into_response(),
+    }
     handler.handle_request(request).await.into_axum_response()
 }

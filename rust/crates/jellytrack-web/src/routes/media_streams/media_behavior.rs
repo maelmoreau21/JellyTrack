@@ -1,7 +1,5 @@
 //! Streaming behaviour summaries of a media detail view: replayed ranges, speed
 //! changes, track switches and language segments.
-//!
-//! Mirrors Go's `recoveredMediaBehavior` in `internal/api/media_recovery.go`.
 
 use std::collections::HashMap;
 

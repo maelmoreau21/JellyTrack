@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
-// Keep the Go server's script-src 'self' policy: no inline bootstrap exemption.
+// Keep the server's script-src 'self' policy: no inline bootstrap exemption.
 const index = new URL('../build/index.html', import.meta.url);
 let html = await readFile(index, 'utf8');
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];

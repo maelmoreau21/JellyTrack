@@ -1,7 +1,7 @@
 //! AES-256-GCM encrypted backup wire format (v2 read/write + v1 legacy read)
 //! and key rotation support.
 //!
-//! Wire formats (100% byte-compatible with Go `internal/backup/encryption.go`):
+//! Wire formats (archives of earlier versions must keep opening, never change them):
 //! - **v2**: `"JELLYTRACK-BACKUP-2\n"` (20 B) | `key_id` (8 B) | `nonce` (12 B) | `ciphertext + tag` (16 B tag).
 //!   `AAD = magic || key_id` (28 B).
 //!   `key_id = SHA-256("JellyTrack backup key id\0" || key_bytes)[..8]`.
@@ -13,7 +13,8 @@ use std::fmt;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::alphabet;
+use base64::engine::general_purpose::{GeneralPurpose, PAD};
 use rand::Rng as _;
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
@@ -32,6 +33,13 @@ pub const BACKUP_KEY_LEN: usize = 32;
 pub const NONCE_SIZE: usize = 12;
 /// AES-GCM authentication tag length in bytes.
 const TAG_SIZE: usize = 16;
+
+/// Earlier versions accepted keys whose last character carries unused bits, as in a
+/// key typed by hand: refusing them would lock their owner out of every archive.
+const KEY_ENCODING: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    PAD.with_decode_allow_trailing_bits(true),
+);
 
 const KEY_ID_DOMAIN: &[u8] = b"JellyTrack backup key id\0";
 
@@ -65,7 +73,7 @@ impl fmt::Debug for BackupKey {
 impl BackupKey {
     /// Parses a base64-encoded 32-byte AES-256 key.
     pub fn parse(raw_base64: &str) -> BackupResult<Self> {
-        let decoded = BASE64_STANDARD
+        let decoded = KEY_ENCODING
             .decode(raw_base64.trim())
             .map_err(|_| BackupError::MissingEncryptionKey)?;
         let key: [u8; BACKUP_KEY_LEN] = decoded
@@ -168,7 +176,6 @@ impl BackupKeyRing {
 
     /// Parses the active key and comma-separated retired keys from raw strings.
     ///
-    /// Matches Go `knownBackupKeys()` validation semantics:
     /// - A missing/invalid current key is allowed only if valid previous keys
     ///   are provided (for decrypt-only scenarios);
     /// - Any malformed entry in `previous_csv` is reported immediately with the

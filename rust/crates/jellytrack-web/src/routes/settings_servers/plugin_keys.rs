@@ -1,8 +1,4 @@
 //! Plugin API key lifecycle and server-scoped `jts4.` key issuance routes.
-//!
-//! Mirrors Go's `internal/api/settings_servers.go` (`recoveredServerPluginKey`,
-//! `recoveredPluginKeyInfo`, `recoveredRotatePluginKey`) and `revokePluginApiKey`
-//! in `internal/api/admin_handlers.go`.
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -24,7 +20,7 @@ use crate::state::AppState;
 
 const MAX_PLUGIN_KEY_BODY_BYTES: usize = 4_096;
 
-/// Masks any non-empty secret string matching Go's `maskedConfigurationSecret`.
+/// Masks any non-empty secret string.
 pub fn masked_secret(value: &str) -> &'static str {
     if value.is_empty() {
         ""

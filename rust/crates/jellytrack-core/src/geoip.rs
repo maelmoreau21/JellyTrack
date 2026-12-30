@@ -1,6 +1,4 @@
 //! MaxMind GeoIP `.mmdb` lookup and local/missing address classification.
-//!
-//! Mirrors Go's `internal/geoip/lookup.go`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -131,7 +129,7 @@ impl Resolver {
     }
 
     /// Opens a MaxMind `.mmdb` file, returning an empty [`Resolver`] alongside the
-    /// error if opening fails (matching Go's `geoip.Open` fallback semantics).
+    /// error if opening fails (local networks stay recognized).
     pub fn open_or_empty(path: impl AsRef<Path>) -> (Self, Option<GeoIpError>) {
         match Self::try_open(path) {
             Ok(resolver) => (resolver, None),
@@ -147,8 +145,10 @@ impl Resolver {
         })
     }
 
-    /// Combines already-recorded country/city strings with fallback IP resolution,
-    /// mirroring Go's `Resolver.Recorded`.
+    /// Combines already-recorded country/city strings with fallback IP resolution.
+    ///
+    /// A recorded country always wins over the address; a recorded city replaces the
+    /// resolved one.
     pub fn recorded(&self, country: &str, city: &str, address: &str) -> GeoLocation {
         let city = if is_missing(city) { "" } else { city };
         let country = if is_missing(country) { "" } else { country };
@@ -268,7 +268,7 @@ fn is_local_ip(ip: IpAddr) -> bool {
     }
 }
 
-/// Mirrors Go's `net.IP.IsGlobalUnicast()`.
+/// Reports whether `ip` may designate a single host on the Internet.
 fn is_global_unicast(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -312,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_and_recorded_match_go_semantics() {
+    fn recorded_places_win_over_the_address() {
         for placeholder in ["", "unknown", "UNDEFINED", "null", "N/A", " ? "] {
             assert!(is_missing(placeholder), "expected missing: {placeholder:?}");
         }

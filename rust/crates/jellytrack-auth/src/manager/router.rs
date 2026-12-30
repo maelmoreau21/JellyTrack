@@ -16,8 +16,6 @@ use crate::manager::{
 
 impl AuthManager {
     /// Builds an Axum [`Router`] exposing all `/api/auth/*` and `/api/me/accounts*` endpoints.
-    ///
-    /// Mirrors Go's `Manager.Routes(mux)`.
     pub fn router(self: Arc<Self>) -> Router {
         let protected_accounts = Router::new()
             .route(

@@ -1,8 +1,6 @@
 //! Playback row enrichment shared by history, profile, and live-stream routes:
 //! telemetry timelines, reconnection tagging, audio bitrate extraction, and
 //! batched parent/grandparent media subtitles.
-//!
-//! Mirrors Go's `enrichHistory` and `profileMediaSubtitle`.
 
 use std::collections::{HashMap, HashSet};
 

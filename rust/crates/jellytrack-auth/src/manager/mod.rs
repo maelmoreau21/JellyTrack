@@ -1,7 +1,4 @@
 //! Authentication manager, session lifecycle, and Axum router assembly.
-//!
-//! Mirrors Go's `internal/auth/auth.go` (`Manager`, `New`, `Routes`,
-//! `authenticate`, `createSessionIdentity`, `resolveOIDC`).
 
 pub mod accounts_handlers;
 pub mod login;
@@ -100,8 +97,6 @@ impl fmt::Debug for AuthManager {
 
 impl AuthManager {
     /// Creates an [`AuthManager`] configured from `.env` + current process environment.
-    ///
-    /// Mirrors Go's `auth.New(db, driver)`.
     pub fn new(db: Database) -> Self {
         load_dotenv();
         Self::with_env(db, Arc::new(|k| std::env::var(k).ok()))
@@ -154,6 +149,7 @@ impl AuthManager {
 
         let http_client = reqwest::Client::builder()
             .timeout(DEFAULT_OIDC_TIMEOUT)
+            .min_tls_version(reqwest::tls::Version::TLS_1_3)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
@@ -183,8 +179,6 @@ impl AuthManager {
 
     /// Resolves effective OIDC configuration from environment overrides only
     /// (ignoring legacy database `GlobalSettings.ssoSettings`).
-    ///
-    /// Mirrors Go's `Manager.resolveOIDC`.
     pub fn resolve_oidc(&self) -> ResolvedOidcConfig {
         let mut cfg = ResolvedOidcConfig {
             enabled: self.oidc_enabled,
@@ -347,7 +341,6 @@ impl AuthManager {
 
     /// Authenticates an incoming request from its `Cookie` headers in a single DB round-trip.
     ///
-    /// Mirrors Go's `Manager.authenticate`:
     /// - Verifies HMAC signature and cookie expiration.
     /// - Fetches `"AuthSession"` and `"GlobalSettings"."authSessionsRevokedAt"` together
     ///   (failing closed if `"GlobalSettings"` cannot be queried).

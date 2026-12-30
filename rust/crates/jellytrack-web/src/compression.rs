@@ -1,6 +1,4 @@
 //! Selective gzip compression middleware for successful JSON API responses.
-//!
-//! Mirrors Go's `web/api_compression.go` and `web/assets.go:acceptsGzip`.
 
 use std::io::Write;
 
@@ -12,8 +10,6 @@ use axum::middleware::Next;
 use axum::response::Response;
 use flate2::Compression;
 use flate2::write::GzEncoder;
-
-const MAX_COMPRESSIBLE_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 const EXCLUDED_API_PREFIXES: &[&str] = &[
     "/api/logs/export",
@@ -28,8 +24,6 @@ const EXCLUDED_API_PREFIXES: &[&str] = &[
 ];
 
 /// Returns `true` if `path` is eligible for dynamic JSON API gzip compression.
-///
-/// Mirrors Go's `compressiblePath(path)`.
 pub fn compressible_path(path: &str) -> bool {
     if !path.starts_with("/api/") || path == "/api/dashboard/live" || path == "/api/health" {
         return false;
@@ -40,8 +34,6 @@ pub fn compressible_path(path: &str) -> bool {
 }
 
 /// Parses an HTTP `Accept-Encoding` header for `gzip` (or `*`) with `q > 0`.
-///
-/// Mirrors Go's `acceptsGzip(header)`.
 pub fn accepts_gzip(header: &str) -> bool {
     let mut wildcard = false;
     for item in header.split(',') {
@@ -101,7 +93,8 @@ pub async fn compress_api_middleware(req: Request, next: Next) -> Response {
     }
 
     let (mut parts, body) = response.into_parts();
-    let Ok(raw_bytes) = to_bytes(body, MAX_COMPRESSIBLE_BODY_BYTES).await else {
+    // JSON answers are already complete in memory: a limit here could only cut one short.
+    let Ok(raw_bytes) = to_bytes(body, usize::MAX).await else {
         return Response::from_parts(parts, Body::empty());
     };
 
@@ -128,7 +121,7 @@ mod tests {
     use super::{accepts_gzip, compressible_path};
 
     #[test]
-    fn compressible_path_matches_go_rules() {
+    fn compressible_path_skips_downloads_streams_and_auth() {
         assert!(compressible_path("/api/dashboard"));
         assert!(compressible_path("/api/history"));
         assert!(!compressible_path("/api/health"));

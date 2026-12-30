@@ -1,6 +1,4 @@
 //! Server, user, media, and library snapshot ingestion from Jellyfin plugin events.
-//!
-//! Mirrors Go's `internal/plugin/catalogue.go`.
 
 pub mod filters;
 pub mod upsert;
@@ -35,7 +33,7 @@ pub struct ServerInfo {
     pub url: String,
 }
 
-/// Resolves server identity from `payload` with environment fallbacks matching Go.
+/// Resolves server identity from `payload` with environment fallbacks.
 pub fn server_identity(payload: &Map<String, Value>) -> ServerInfo {
     server_identity_with_env(payload, |key| std::env::var(key).ok())
 }
@@ -87,8 +85,8 @@ where
 
     let parsed = Url::parse(&server_url).ok();
     if server_id.is_empty() {
-        if let Some(host_port) = parsed.as_ref().and_then(url_host_with_port) {
-            server_id = format!("srv:{}", sanitize_host(&host_port));
+        if let Some(host) = parsed.as_ref().and_then(|_| written_host(&server_url)) {
+            server_id = format!("srv:{}", sanitize_host(host));
         } else {
             "master".clone_into(&mut server_id);
         }
@@ -166,15 +164,13 @@ where
     get_env(key).map_or_default(|s| s.trim().to_owned())
 }
 
-fn url_host_with_port(parsed: &Url) -> Option<String> {
-    let host = parsed.host_str()?;
-    if host.is_empty() {
-        return None;
-    }
-    match parsed.port() {
-        Some(port) => Some(format!("{host}:{port}")),
-        None => Some(host.to_owned()),
-    }
+/// Returns the host and port exactly as written in `url`. [`Url`] drops a default port,
+/// but the stored aliases keep it: without it, the server would be registered twice.
+fn written_host(url: &str) -> Option<&str> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?;
+    (!host.is_empty()).then_some(host)
 }
 
 /// Validates and sanitizes a plugin-reported server URL (returns `""` if unsafe).
@@ -319,6 +315,23 @@ mod tests {
         assert_eq!(info.id, "srv-1");
         assert_eq!(info.name, "Home");
         assert_eq!(info.url, "https://jf.local");
+    }
+
+    #[test]
+    fn a_server_without_identifier_keeps_its_address_alias() {
+        for (url, alias) in [
+            ("http://Jellyfin:8096/", "srv:jellyfin_8096"),
+            (
+                "https://jf.example.com:443/jellyfin",
+                "srv:jf.example.com_443",
+            ),
+            ("https://jf.example.com", "srv:jf.example.com"),
+            ("not a url", "master"),
+        ] {
+            let payload = json!({ "serverUrl": url });
+            let info = server_identity_with_env(payload.as_object().unwrap(), |_| None);
+            assert_eq!(info.id, alias, "{url}");
+        }
     }
 
     #[test]

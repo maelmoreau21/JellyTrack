@@ -1,7 +1,5 @@
 //! Session cookie HMAC signing/verification, CSRF token generation, and stale
 //! Jellyfin session revocation.
-//!
-//! Mirrors Go's `sign`, `verify`, `csrf`, `checkCSRF`, and `internal/auth/session_check.go`.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -29,7 +27,8 @@ const STALE_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Signs a session ID and expiry timestamp (Unix seconds) using HMAC-SHA256.
 ///
-/// Exact Go wire format: `<id>.<base64url(RFC3339_UTC)>.<base64url(HMAC-SHA256)>`.
+/// Format: `<id>.<base64url(RFC3339_UTC)>.<base64url(HMAC-SHA256)>`. Changing it would
+/// sign every user out.
 pub fn sign_session_cookie(secret: &str, id: &str, expiry_unix: i64) -> Result<String, AuthError> {
     if secret.is_empty() {
         return Err(AuthError::MissingSecret);
@@ -113,7 +112,7 @@ struct TrackedSession {
 /// Closes sessions of Jellyfin accounts that were removed, disabled, or demoted from
 /// administrator status on their Jellyfin server.
 ///
-/// Mirrors Go's `RevokeStaleSessions`: a server that fails to answer or returns an empty
+/// A server that fails to answer or returns an empty
 /// account list changes nothing.
 pub async fn revoke_stale_sessions(db: &Database) -> Result<StaleRevocationReport, AuthError> {
     revoke_stale_sessions_with(db, |k| std::env::var(k).ok()).await
@@ -231,10 +230,9 @@ where
     };
     let (server_url, stored_key) = row.ok_or(AuthError::AccountNotFound)?;
     let api_key = server_api_key_with(&server_url, &stored_key, get);
-    let client =
-        JellyfinClient::new(&server_url, &api_key).map_err(|e| AuthError::Oidc(e.to_string()))?;
-    tokio::time::timeout(STALE_CHECK_TIMEOUT, client.authentication_users())
+    let client = JellyfinClient::new(&server_url, &api_key)?;
+    let users = tokio::time::timeout(STALE_CHECK_TIMEOUT, client.authentication_users())
         .await
-        .map_err(|_| AuthError::ServerUnreachable)?
-        .map_err(|_| AuthError::ServerUnreachable)
+        .map_err(|_| AuthError::ServerUnreachable)??;
+    Ok(users)
 }

@@ -1,6 +1,4 @@
 //! Short-TTL in-memory cache for expensive admin dashboard JSON responses.
-//!
-//! Mirrors Go's `internal/api/dashboard_cache.go`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

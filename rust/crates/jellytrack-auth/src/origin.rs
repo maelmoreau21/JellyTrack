@@ -1,6 +1,4 @@
 //! Origin verification, base URL detection, secure cookie attributes, and cookie helpers.
-//!
-//! Mirrors Go's `SameOrigin`, `extractOrigin`, `detectBaseURL`, and `cookieSecure`.
 
 use std::fmt::Write as _;
 
@@ -66,7 +64,7 @@ where
 
 /// Validates that a mutating request comes from an allowed same-origin source.
 ///
-/// Mirrors Go's `SameOrigin`: `X-Forwarded-Host` is honored ONLY when `remote_addr`
+/// `X-Forwarded-Host` is honored ONLY when `remote_addr`
 /// belongs to a trusted proxy peer (`TRUST_PROXY_HEADERS` + `TRUSTED_PROXY_CIDRS`).
 pub fn same_origin_with<F>(headers: &HeaderMap, host: &str, remote_addr: &str, get: F) -> bool
 where
@@ -93,10 +91,13 @@ where
         return false;
     }
 
-    if !host.is_empty()
-        && (request_origin.eq_ignore_ascii_case(&format!("http://{host}"))
-            || request_origin.eq_ignore_ascii_case(&format!("https://{host}")))
-    {
+    // Both sides lose a default port: browsers omit it, proxies may forward it.
+    let names_host = |host: &str| {
+        ["http", "https"]
+            .iter()
+            .any(|scheme| request_origin == extract_origin(&format!("{scheme}://{host}")))
+    };
+    if names_host(host) {
         return true;
     }
 
@@ -106,15 +107,9 @@ where
         .map(str::trim)
         .filter(|s| !s.is_empty())
         && trusted_peer_with(remote_addr, &get)
+        && forwarded_host.split(',').map(str::trim).any(names_host)
     {
-        for fh in forwarded_host.split(',') {
-            let fh = fh.trim();
-            if request_origin.eq_ignore_ascii_case(&format!("http://{fh}"))
-                || request_origin.eq_ignore_ascii_case(&format!("https://{fh}"))
-            {
-                return true;
-            }
-        }
+        return true;
     }
 
     for env_key in [
@@ -137,9 +132,8 @@ where
     false
 }
 
-/// Detects the public base URL used for OIDC callbacks.
-///
-/// Mirrors Go's `detectBaseURL`.
+/// Detects the public base URL used for OIDC callbacks: `JELLYTRACK_URL`, `AUTH_URL` or
+/// `NEXTAUTH_URL` unless it is the local default, then the address of the request.
 pub fn detect_base_url_with<F>(
     headers: Option<&HeaderMap>,
     host: &str,
@@ -205,8 +199,6 @@ where
 }
 
 /// Determines whether session/OIDC cookies should carry the `Secure` attribute.
-///
-/// Mirrors Go's `Manager.cookieSecure`.
 pub fn cookie_secure_with<F>(
     headers: Option<&HeaderMap>,
     remote_addr: &str,
@@ -240,9 +232,8 @@ where
 /// Extracts the value of the first cookie named `name` from `Cookie` request headers.
 pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     for header_val in headers.get_all(header::COOKIE) {
-        let Ok(raw) = header_val.to_str() else {
-            continue;
-        };
+        // Another application on the same host may set a cookie that is not ASCII.
+        let raw = String::from_utf8_lossy(header_val.as_bytes());
         for part in raw.split(';') {
             let trimmed = part.trim();
             if let Some((k, v)) = trimmed.split_once('=')

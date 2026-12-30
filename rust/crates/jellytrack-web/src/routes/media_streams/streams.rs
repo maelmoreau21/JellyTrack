@@ -1,6 +1,4 @@
 //! Live streams (`GET /api/streams`) and remote Jellyfin sessions (`GET /api/jellyfin/sessions`).
-//!
-//! Mirrors Go's `internal/api/stream_handlers.go` and `internal/api/multiserver_sessions.go`.
 
 use std::collections::HashMap;
 

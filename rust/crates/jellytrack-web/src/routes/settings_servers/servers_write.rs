@@ -1,7 +1,6 @@
 //! Server write handlers (`POST`, `PATCH`, `DELETE /api/settings/jellyfin-servers`).
 //!
-//! Mirrors Go's `internal/api/server_handlers.go` (`saveServer`, `updateServer`, `deleteServer`)
-//! while validating optional `provider` hints via `jellytrack_core::provider::ProviderKind`.
+//! Validates optional `provider` hints via `jellytrack_core::provider::ProviderKind`.
 
 use std::str::FromStr;
 use std::time::Duration;

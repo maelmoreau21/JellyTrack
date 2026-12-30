@@ -1,7 +1,5 @@
 //! Comprehensive dashboard KPIs, trends, concurrency timeline, client families,
 //! top users, and yearly contribution heatmaps.
-//!
-//! Mirrors Go's `internal/stats/dashboard.go`.
 
 mod aggregate;
 mod charts;
@@ -9,15 +7,16 @@ mod heatmap;
 mod queries;
 mod types;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use jellytrack_db::Database;
 use jellytrack_db::media::excluded_libraries_clause;
 
 use crate::error::{StatsError, StatsResult};
 use crate::filter::{
-    DashboardFilter, configured_timezone, filter_exclusion_conditions, time_bounds,
+    DashboardFilter, TimeBounds, configured_timezone, filter_exclusion_conditions, time_bounds,
 };
 use crate::parity::{get_cumulative_completion_with_zapping, round_decimals};
 
@@ -190,6 +189,13 @@ fn direct_play_share(direct_play_count: i64, total_plays: i64) -> i32 {
     }
 }
 
+/// The period of the same length that ends where the selected one starts.
+fn previous_period(bounds: &TimeBounds, now: DateTime<Tz>) -> Option<(DateTime<Tz>, DateTime<Tz>)> {
+    let start = bounds.start?;
+    let span = bounds.end.unwrap_or(now).signed_duration_since(start);
+    Some((start - span, start))
+}
+
 /// Aggregates all KPIs, charts, concurrency peaks, and yearly heatmaps for the
 /// JellyTrack dashboard.
 ///
@@ -208,14 +214,12 @@ pub async fn get_full_dashboard(
     if effective_filter.days <= 0 {
         effective_filter.days = 7;
     }
-
     let bounds = time_bounds(&effective_filter, now)?;
-    let (previous_bounds, days_count) = if let Some(current_start) = bounds.start {
-        let period_end = bounds.end.unwrap_or(now);
-        let span = period_end.signed_duration_since(current_start);
-        (Some((current_start - span, current_start)), bounds.days)
+    let previous_bounds = previous_period(&bounds, now);
+    let days_count = if bounds.start.is_some() {
+        bounds.days
     } else {
-        (None, 365)
+        365
     };
 
     let excluded_lib_clause = excluded_libraries_clause(driver, "m");
@@ -255,9 +259,9 @@ pub async fn get_full_dashboard(
         let today = query_today_stats(db, &effective_filter, now, &excluded_lib_clause).await?;
         let completions =
             get_cumulative_completion_with_zapping(db, &effective_filter, true).await?;
-        let heatmap =
+        let whole_history =
             query_yearly_heatmap(db, &effective_filter, now, &excluded_lib_clause).await?;
-        Ok((today, completions, heatmap))
+        Ok((today, completions, whole_history))
     };
 
     let (
@@ -266,7 +270,11 @@ pub async fn get_full_dashboard(
             history_rows,
             (previous_plays, previous_duration_sec, previous_active_users),
         ),
-        ((today_plays, today_duration_sec, today_active_users), completions, yearly_heatmap),
+        (
+            (today_plays, today_duration_sec, today_active_users),
+            completions,
+            (yearly_heatmap, seconds_by_month),
+        ),
     ) = tokio::try_join!(period_lane, summary_lane)?;
 
     let mut agg = aggregate_playback_rows(&history_rows, &time_range, days_count, bounds.start);
@@ -283,8 +291,6 @@ pub async fn get_full_dashboard(
         previous_active_users,
     );
 
-    #[allow(clippy::cast_precision_loss)]
-    let today_hours = format!("{:.1}", today_duration_sec as f64 / 3600.0);
     let (peak_concurrent_streams, server_load_map) =
         compute_concurrency_timeline(&mut agg.events, tz, &time_range, days_count);
 
@@ -297,13 +303,14 @@ pub async fn get_full_dashboard(
         previous_plays,
         previous_active_users,
         today_plays,
-        today_hours,
+        today_duration_sec,
         today_active_users,
         growth,
         agg,
         server_load_map,
         completions,
         yearly_heatmap,
+        seconds_by_month,
     }))
 }
 
@@ -316,13 +323,14 @@ struct DashboardAssembly {
     previous_plays: i64,
     previous_active_users: i64,
     today_plays: i64,
-    today_hours: String,
+    today_duration_sec: i64,
     today_active_users: i64,
     growth: GrowthMetrics,
     agg: AggregatedPlayback,
     server_load_map: HashMap<String, i32>,
     completions: Vec<crate::parity::CompletionEntry>,
     yearly_heatmap: DashboardYearlyHeatmap,
+    seconds_by_month: BTreeMap<(i32, u32), i64>,
 }
 
 fn assemble_dashboard_result(ctx: DashboardAssembly) -> FullDashboardResult {
@@ -355,7 +363,8 @@ fn assemble_dashboard_result(ctx: DashboardAssembly) -> FullDashboardResult {
         active_users_growth: ctx.growth.active_users_growth,
         previous_active_users: i32::try_from(ctx.previous_active_users).unwrap_or(i32::MAX),
         today_plays: ctx.today_plays,
-        today_hours: ctx.today_hours,
+        #[allow(clippy::cast_precision_loss)]
+        today_hours: format!("{:.1}", ctx.today_duration_sec as f64 / 3600.0),
         today_active_users: ctx.today_active_users,
         breakdown,
         trend_data,
@@ -366,7 +375,7 @@ fn assemble_dashboard_result(ctx: DashboardAssembly) -> FullDashboardResult {
         server_activity: Vec::new(),
         server_load_data,
         top_users: build_top_users(&ctx.agg.user_duration_map),
-        monthly_watch_data: build_monthly_watch_chart(&ctx.agg.monthly_watch_map),
+        monthly_watch_data: build_monthly_watch_chart(&ctx.seconds_by_month),
         completion_data: build_completion_chart(completed_count, partial_count, abandoned_count),
         client_category_data: build_client_category_chart(&ctx.agg.client_cat_map),
         yearly_heatmap: ctx.yearly_heatmap,
@@ -378,7 +387,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn categorize_client_matches_go() {
+    fn clients_fall_into_their_family() {
         let cases = [
             ("Jellyfin Web", "Web"),
             ("Firefox", "Web"),
@@ -398,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn normalize_resolution_matches_go() {
+    fn resolutions_get_standard_labels() {
         let cases = [
             ("3840x2160", "4K"),
             ("4k", "4K"),

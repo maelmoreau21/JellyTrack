@@ -1,6 +1,4 @@
 //! Account identity normalization, deterministic user IDs, and session-to-user resolution.
-//!
-//! Mirrors Go's `internal/auth/identity.go`, `stableUserID`, and `upsertUser`.
 
 use chrono::{DateTime, Utc};
 pub use jellytrack_core::identity::{jellyfin_id_forms, same_jellyfin_id};
@@ -28,7 +26,7 @@ pub struct AccountIdentity {
     pub server_name: String,
 }
 
-/// Compares names ignoring case for every alphabet, like Go's `strings.EqualFold`.
+/// Compares names ignoring case for every alphabet.
 pub(crate) fn eq_fold(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
 }
@@ -49,7 +47,8 @@ impl AccountIdentity {
 }
 
 /// Computes the deterministic JellyTrack user primary key (`"usr_" + 32 hex chars`)
-/// matching Go's `stableUserID(serverID, userID)`.
+/// from the server and Jellyfin user IDs. Existing databases hold these keys: the
+/// formula must not change.
 pub fn stable_user_id(server_id: &str, user_id: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(server_id.as_bytes());
@@ -63,7 +62,6 @@ pub fn stable_user_id(server_id: &str, user_id: &str) -> String {
 ///
 /// Legacy sessions (with `identity_version == 0` and no `auth_server_id`) may fall back
 /// to a display name only when a single compatible real account exists.
-/// Mirrors Go's `ResolveAccount`.
 pub async fn resolve_account(
     db: &Database,
     principal: &Principal,
@@ -145,8 +143,6 @@ pub async fn resolve_account(
 
 /// Inserts or updates a Jellyfin user record while preserving canonical UUID identity
 /// if the user already exists under a dashed/compact alias on the same server.
-///
-/// Mirrors Go's `Manager.upsertUser`.
 pub async fn upsert_user(
     db: &Database,
     id: &str,

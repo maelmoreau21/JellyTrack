@@ -11,6 +11,7 @@ export interface UsersContext {
   delete(url: string): Promise<unknown>;
  };
  State: { user: { isAdmin?: boolean } | null; locale: string; pageController: AbortController };
- I18n: { t(key: string, params?: Record<string, string | number>): string };
+ I18n: { t(key: string, params?: Record<string, string | number>): string; tn(key: string, count: number | undefined, params?: Record<string, string | number>): string };
+ Utils: { formatHours(hours: number): string };
  Router: { navigate(url: string): unknown };
 }

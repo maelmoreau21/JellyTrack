@@ -1,6 +1,4 @@
 //! Compact per-media detail metrics.
-//!
-//! Mirrors Go's `internal/api/media_metrics.go` (`recoveredDetailMetrics`).
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

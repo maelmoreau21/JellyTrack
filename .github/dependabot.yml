@@ -1,11 +1,11 @@
 version: 2
 updates:
-  - package-ecosystem: gomod
-    directory: /
+  - package-ecosystem: cargo
+    directory: /rust
     schedule:
       interval: weekly
     groups:
-      go-minor-and-patch:
+      rust-minor-and-patch:
         update-types: [minor, patch]
 
   - package-ecosystem: npm
@@ -16,7 +16,7 @@ updates:
       frontend-minor-and-patch:
         update-types: [minor, patch]
 
-  # Keeps the base image digests pinned in the three Dockerfiles current.
+  # Keeps the base image digests pinned in the Dockerfile current.
   - package-ecosystem: docker
     directories: ['/']
     schedule:

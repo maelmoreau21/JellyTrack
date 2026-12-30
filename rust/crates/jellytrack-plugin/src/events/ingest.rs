@@ -48,7 +48,7 @@ pub(super) fn internal_error(step: &str, err: impl Display) -> PluginResponse {
 }
 
 impl PluginHandler {
-    /// Handles a single plugin HTTP request end-to-end with full Go parity.
+    /// Handles a single plugin HTTP request end-to-end.
     pub async fn handle_request(&self, req: PluginRequest) -> PluginResponse {
         if req.method.eq_ignore_ascii_case("OPTIONS") {
             return PluginResponse::no_content();

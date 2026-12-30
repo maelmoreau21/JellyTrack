@@ -1,7 +1,7 @@
 import type { Translate } from './view-renderers';
 export interface SidebarConfig {
   user(): { isAdmin?: boolean; jellyfinUserId?: string; authServerIsPrimary?: boolean; authServerName?: string } | null;
-  context(): { multiServer?: boolean; wrappedVisible?: boolean; appVersion?: string };
+  context(): { multiServer?: boolean; wrappedVisible?: boolean; newsletterVisible?: boolean; appVersion?: string };
   locale(): string;
   t: Translate;
   escape(value: unknown): string;

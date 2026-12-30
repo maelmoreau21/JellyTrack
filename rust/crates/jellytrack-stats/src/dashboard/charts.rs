@@ -1,6 +1,6 @@
 //! Chart serialization builders for dashboard datasets.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::parity::{CompletionEntry, round_decimals};
 
@@ -116,17 +116,16 @@ pub(super) fn build_client_category_chart(
 }
 
 pub(super) fn build_monthly_watch_chart(
-    monthly_watch_map: &HashMap<(i32, u32), f64>,
+    seconds_by_month: &BTreeMap<(i32, u32), i64>,
 ) -> Vec<DashboardMonthlyPoint> {
-    let mut out: Vec<DashboardMonthlyPoint> = monthly_watch_map
+    #[allow(clippy::cast_precision_loss)]
+    seconds_by_month
         .iter()
-        .map(|(&(year, month0), &hrs)| DashboardMonthlyPoint {
+        .map(|(&(year, month0), &seconds)| DashboardMonthlyPoint {
             month: format!("{year}_{month0}"),
-            hours: round_decimals(hrs, 1),
+            hours: round_decimals(seconds as f64 / 3600.0, 1),
         })
-        .collect();
-    out.sort_by(|a, b| a.month.cmp(&b.month));
-    out
+        .collect()
 }
 
 pub(super) fn build_breakdown_and_pie(

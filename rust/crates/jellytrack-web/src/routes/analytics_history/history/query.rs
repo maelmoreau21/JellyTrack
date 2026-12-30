@@ -10,7 +10,10 @@ use jellytrack_auth::{Principal, resolve_account};
 use jellytrack_core::config::DatabaseDriver;
 use jellytrack_db::Database;
 use jellytrack_db::media::library_name_sql;
-use jellytrack_stats::{SqlParam, completion_filter_clause, zapping_clause};
+use jellytrack_stats::{
+    SqlParam, completion_filter_clause, configured_timezone, local_hour_expr, local_midnight,
+    zapping_clause,
+};
 
 use crate::filters::get_server_scope;
 use crate::library_access::{SqlFilterClause, library_access_clause_fresh};
@@ -120,12 +123,10 @@ fn append_period_filters(
                     .succ_opt()
                     .ok_or_else(|| json_error(StatusCode::BAD_REQUEST, "Date invalide."))?;
             }
-            let dt = date
-                .and_hms_opt(0, 0, 0)
-                .ok_or_else(|| json_error(StatusCode::BAD_REQUEST, "Date invalide."))?
-                .and_utc();
+            let dt = local_midnight(configured_timezone(), date)
+                .map_err(|_| json_error(StatusCode::BAD_REQUEST, "Date invalide."))?;
             clauses.push(format!(r#"p."startedAt" {op} ?"#));
-            params.push(SqlParam::Timestamp(dt));
+            params.push(SqlParam::Timestamp(dt.to_utc()));
         }
     }
     Ok(())
@@ -298,11 +299,9 @@ fn append_media_and_playback_filters(
             .ok()
             .filter(|h| (0..=23).contains(h))
             .ok_or_else(|| json_error(StatusCode::BAD_REQUEST, "Heure invalide."))?;
-        if driver == DatabaseDriver::Postgres {
-            clauses.push(r#"EXTRACT(HOUR FROM p."startedAt") = ?"#.to_owned());
-        } else {
-            clauses.push(r#"CAST(strftime('%H',p."startedAt") AS INTEGER) = ?"#.to_owned());
-        }
+        let now = Utc::now().with_timezone(&configured_timezone());
+        let local_hour = local_hour_expr(driver, r#"p."startedAt""#, now);
+        clauses.push(format!("{local_hour} = ?"));
         params.push(SqlParam::Int(hour));
     }
 

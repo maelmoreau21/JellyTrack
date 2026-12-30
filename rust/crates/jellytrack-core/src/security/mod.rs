@@ -1,9 +1,8 @@
 //! Security primitives, SSRF/URL validation, upstream TLS policy, and audit/plugin status DTOs.
 //!
-//! Mirrors Go's `internal/security` (`url.go`, `http.go`, `security.go`, `plugin_status.go`)
-//! plus constant-time comparison, secure random token generation, and SHA-256/HMAC helpers.
-//! Database-backed audit queries (`LogAudit`, `GetSecurityOverview`, `ListAuditLogs`) live in
-//! `jellytrack-db` / the web API layer to keep `jellytrack-core` free of database dependencies.
+//! Also holds constant-time comparison, secure random tokens, and SHA-256/HMAC helpers.
+//! Audit queries live in `jellytrack-db` and the web API layer, to keep `jellytrack-core`
+//! free of database dependencies.
 
 mod crypto;
 mod url;
@@ -34,9 +33,9 @@ pub(crate) use url::{
 pub const DEFAULT_HEARTBEAT_INTERVAL_SECS: u64 = 600;
 /// Maximum accepted plugin-reported heartbeat interval in seconds (24 hours).
 pub const MAX_HEARTBEAT_INTERVAL_SECS: u64 = 86_400;
-/// Default page size for audit log listings (`ListAuditLogs`).
+/// Default page size for audit log listings.
 pub const DEFAULT_AUDIT_PAGE_SIZE: i64 = 25;
-/// Maximum allowed page size for audit log listings (`ListAuditLogs`).
+/// Maximum allowed page size for audit log listings.
 pub const MAX_AUDIT_PAGE_SIZE: i64 = 100;
 
 /// Exposes received plugin telemetry without ever leaking the authentication key.
@@ -53,7 +52,7 @@ pub struct PluginStatus {
     pub last_seen: Option<String>,
 }
 
-/// Aggregated 24h and 30d security metrics (`internal/security.SecurityOverviewResult`).
+/// Aggregated 24h and 30d security metrics.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecurityOverviewResult {
@@ -97,7 +96,7 @@ pub fn plugin_timeout_from_env_or_interval(
 
 /// Reports whether a plugin heartbeat timestamp is within `timeout` of `now`.
 ///
-/// Mirrors Go's `PluginOnline`: future timestamps (`now < last_seen`) return `false`.
+/// Future timestamps (`now < last_seen`) return `false`.
 pub fn plugin_online(last_seen: DateTime<Utc>, now: DateTime<Utc>, timeout: Duration) -> bool {
     let Ok(gap) = (now - last_seen).to_std() else {
         return false;
@@ -105,7 +104,7 @@ pub fn plugin_online(last_seen: DateTime<Utc>, now: DateTime<Utc>, timeout: Dura
     gap <= timeout
 }
 
-/// Normalizes `(page, page_size)` for `ListAuditLogs` (`page >= 1`, `1..=100` defaulting to `25`).
+/// Normalizes `(page, page_size)` for the audit log listing (`page >= 1`, `1..=100` defaulting to `25`).
 pub fn normalize_audit_pagination(page: i64, page_size: i64) -> (i64, i64, i64) {
     let page = if page < 1 { 1 } else { page };
     let page_size = if (1..=MAX_AUDIT_PAGE_SIZE).contains(&page_size) {

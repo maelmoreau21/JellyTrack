@@ -1,7 +1,6 @@
 //! Background task scheduler for sync, backups, session checks, and retention.
 //!
-//! Mirrors Go's `internal/scheduler/scheduler.go` with planning rules in
-//! [`planning`] and log-file retention in [`retention`].
+//! Planning rules are in [`planning`] and log-file retention in [`retention`].
 
 pub mod planning;
 pub mod retention;
@@ -28,7 +27,7 @@ const TICK_INTERVAL: Duration = Duration::from_secs(15);
 const SYNC_TIMEOUT: Duration = Duration::from_mins(30);
 const BACKUP_TIMEOUT: Duration = Duration::from_mins(10);
 
-/// Default scheduling intervals and retention windows matching Go's `scheduler.DefaultConfig()`.
+/// Scheduling intervals and retention windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulerConfig {
     /// Hours between incremental recent-item Jellyfin syncs.
@@ -62,7 +61,7 @@ impl Default for SchedulerConfig {
 }
 
 impl SchedulerConfig {
-    /// Normalizes zero or negative intervals back to Go defaults.
+    /// Replaces zero or negative intervals with their default.
     #[must_use]
     pub fn normalized(mut self) -> Self {
         let def = Self::default();
@@ -96,7 +95,7 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    /// Launches all 7 JellyTrack background scheduler loops matching Go's `scheduler.Runner`.
+    /// Launches one loop per background job, so that a long one never delays the others.
     pub fn start(db: &Database, config: SchedulerConfig) -> Self {
         let cfg = config.normalized();
         let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -172,9 +171,14 @@ impl Scheduler {
         Self { cancel_tx, tasks }
     }
 
+    /// Tells every loop to stop, interrupting its running job, without waiting.
+    pub fn request_stop(&self) {
+        let _ = self.cancel_tx.send(true);
+    }
+
     /// Signals all scheduler loops to stop and awaits their clean completion.
     pub async fn stop(mut self) {
-        let _ = self.cancel_tx.send(true);
+        self.request_stop();
         while self.tasks.join_next().await.is_some() {}
         info!("scheduler stopped cleanly");
     }
@@ -313,6 +317,17 @@ mod tests {
         let scheduler = Scheduler::start(test_db.db(), SchedulerConfig::default());
         tokio::time::sleep(Duration::from_millis(50)).await;
         scheduler.stop().await;
+    }
+
+    #[tokio::test]
+    async fn requesting_a_stop_ends_every_loop() {
+        let test_db = TestDatabase::sqlite_memory().await.unwrap();
+        let mut scheduler = Scheduler::start(test_db.db(), SchedulerConfig::default());
+        scheduler.request_stop();
+        let ended = async { while scheduler.tasks.join_next().await.is_some() {} };
+        tokio::time::timeout(Duration::from_secs(5), ended)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

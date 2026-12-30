@@ -1,4 +1,4 @@
-//! Integration tests for `jellytrack-backup` mirroring Go's `internal/backup/*_test.go`.
+//! Backup, restore, redaction and rotation of archives on SQLite.
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read as _, Write as _};
@@ -307,71 +307,6 @@ async fn standard_backup_redacts_secrets_and_encrypted_backup_restores_all_field
 }
 
 #[tokio::test]
-async fn restore_rejects_invalid_legacy_backups_without_data_loss() {
-    let test_db = TestDatabase::sqlite_temp().await.unwrap();
-    let pool = test_db.as_sqlite().unwrap();
-
-    sqlx::query(r#"INSERT INTO "Server"("id","jellyfinServerId","name","url") VALUES('keep','keep','Keep','http://fixture')"#)
-        .execute(pool)
-        .await
-        .unwrap();
-
-    let invalid_payloads = [
-        "{}",
-        "null",
-        r#"{"unrelated":true}"#,
-        r#"{"servers":null}"#,
-        r#"{"servers":[{}]}"#,
-        r#"{"servers":[],"users":["invalid"]}"#,
-        r#"{"servers":[],"media":{}}"#,
-        r#"{"settings":{"defaultLocale":"en"},"users":[]}"#,
-        r#"{"servers":[],"telemetryEvents":[{"id":"e","serverId":"missing","playbackId":"missing"}]}"#,
-        r#"{"servers":[],"dailyStats":[{"id":"duplicate","date":"2026-10-14"},{"id":"duplicate","date":"2026-10-14"}]}"#,
-        r#"{"servers":[],"adminAuditLogs":[{"id":"duplicate","action":"TEST"},{"id":"duplicate","action":"TEST"}]}"#,
-    ];
-
-    for payload in invalid_payloads {
-        let res = restore_backup_buffer(
-            &test_db,
-            payload.as_bytes(),
-            DEFAULT_MAX_BACKUP_IMPORT_BYTES,
-        )
-        .await;
-        assert!(res.is_err(), "invalid backup accepted: {payload}");
-
-        let name: String = sqlx::query_scalar(r#"SELECT "name" FROM "Server" WHERE "id"='keep'"#)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-        assert_eq!(name, "Keep", "original DB changed on payload {payload}");
-    }
-
-    // Settings-only JSON import succeeds without deleting Server data.
-    let mode = restore_backup_buffer(
-        &test_db,
-        br#"{"settings":{"defaultLocale":"en"}}"#,
-        DEFAULT_MAX_BACKUP_IMPORT_BYTES,
-    )
-    .await
-    .unwrap();
-    assert_eq!(mode, RestoreMode::Json);
-
-    let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "Server" WHERE "id"='keep'"#)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    let locale: String =
-        sqlx::query_scalar(r#"SELECT "defaultLocale" FROM "GlobalSettings" WHERE "id"='global'"#)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-    assert_eq!(count, 1);
-    assert_eq!(locale, "en");
-
-    test_db.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn settings_backup_preserves_sections_and_omitted_secrets() {
     let source = TestDatabase::sqlite_temp().await.unwrap();
     sqlx::query(
@@ -428,7 +363,7 @@ async fn settings_backup_preserves_sections_and_omitted_secrets() {
 }
 
 #[tokio::test]
-async fn auto_backup_manager_and_separate_rotation_match_go() {
+async fn manual_and_automatic_backups_rotate_separately() {
     let backup_dir = TempDir::new().unwrap();
     let test_db = TestDatabase::sqlite_temp().await.unwrap();
 

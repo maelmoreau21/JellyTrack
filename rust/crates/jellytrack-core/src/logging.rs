@@ -1,9 +1,7 @@
 //! Structured JSON logging setup and system audit log DTO helpers.
 //!
-//! Combines Go's `slog.NewJSONHandler` startup configuration (`cmd/jellytrack/main.go`)
-//! with the pure DTO/formatting pieces of `internal/logging/logging.go`.
-//! Database-backed `GetSystemLogs` / `ClearSystemLogs` queries live in `jellytrack-db`
-//! or the web API layer to keep `jellytrack-core` free of database dependencies.
+//! The queries that list and clear the audit log live in the web API layer, to keep
+//! `jellytrack-core` free of database dependencies.
 
 use serde::{Deserialize, Serialize};
 use tracing_subscriber::EnvFilter;
@@ -17,7 +15,7 @@ pub const DEFAULT_LOG_PAGE_SIZE: i64 = 50;
 /// Maximum allowed page size for system log queries.
 pub const MAX_LOG_PAGE_SIZE: i64 = 200;
 
-/// Represents an entry in the system/audit log (`internal/logging.LogItem`).
+/// Represents an entry in the system/audit log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogItem {
@@ -41,7 +39,7 @@ pub struct LogItem {
     pub created_at: String,
 }
 
-/// Normalizes `(page, page_size)` pagination parameters identically to Go's `GetSystemLogs`.
+/// Normalizes `(page, page_size)` pagination parameters of the system log.
 ///
 /// Returns `(normalized_page, normalized_page_size, offset)`.
 pub fn normalize_log_pagination(page: i64, page_size: i64) -> (i64, i64, i64) {
@@ -57,8 +55,7 @@ pub fn normalize_log_pagination(page: i64, page_size: i64) -> (i64, i64, i64) {
 
 /// Compacts a JSON string so PostgreSQL and SQLite return identical single-line JSON text.
 ///
-/// Mirrors Go's `json.Compact` behavior in `internal/logging/logging.go`: if `raw`
-/// is not valid JSON, it is returned unchanged.
+/// If `raw` is not valid JSON, it is returned unchanged.
 pub fn compact_json_string(raw: &str) -> String {
     match serde_json::from_str::<serde_json::Value>(raw) {
         Ok(value) => serde_json::to_string(&value).unwrap_or_else(|_| raw.to_owned()),
@@ -128,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn log_item_json_matches_go_tags() {
+    fn log_item_json_omits_empty_fields() {
         let minimal = LogItem {
             id: "l1".to_owned(),
             action: "system.start".to_owned(),
@@ -172,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn pagination_normalization_matches_go() {
+    fn pagination_is_bounded() {
         assert_eq!(normalize_log_pagination(0, 0), (1, 50, 0));
         assert_eq!(normalize_log_pagination(-2, 999), (1, 50, 0));
         assert_eq!(normalize_log_pagination(3, 20), (3, 20, 40));

@@ -1,6 +1,6 @@
-# JellyTrack Rust Workspace Architecture
+# JellyTrack server architecture
 
-This document defines the modular crate layout, dependency boundaries, Go-to-Rust migration mapping, and compatibility guarantees for the JellyTrack Rust rewrite (`rust/`).
+Crate layout, dependency boundaries and compatibility guarantees of the JellyTrack server (`rust/`).
 
 ## 1. Crate Dependency DAG
 
@@ -35,19 +35,19 @@ auth, plugin, stats, backup, jellyfin ──> db ──> core
 - **CPU-heavy work** (scrypt, bcrypt, backups) runs in `spawn_blocking`.
 - Source files stay under about 500 lines and functions under 100 (Clippy).
 
-## 2. Go Package to Rust Crate Mapping
+## 2. Crate responsibilities
 
-| Existing Go Package(s) | Target Rust Crate | Responsibility |
-| --- | --- | --- |
-| `internal/config`, `internal/logging`, `internal/security`, `internal/requestip`, `internal/geoip`, `internal/pqtls` | `jellytrack-core` | Runtime config & `.env` loading, JSON logging, crypto/token helpers, proxy-aware client IP, MaxMind GeoIP, TLS 1.3 / `PQ_STRICT` policy |
-| `internal/database`, `internal/media`, `migrations/` (embedded directly), `internal/testdb` | `jellytrack-db` | SQLite/PostgreSQL pool open & PRAGMAs, `bind_query`, `schema_migrations` runner, `import-postgres` snapshot copier, reusable test DB helpers |
-| `internal/jellyfin` | `jellytrack-jellyfin` | Jellyfin HTTP API client, server identity, catalog sync/reconciliation, provider adapter |
-| `internal/plugin`, `internal/settings` | `jellytrack-plugin` | Jellyfin C# plugin event ingestion, API key lifecycle & caching, rate limiting, playback tracking, webhook/Discord notifications, telemetry settings |
-| `internal/auth`, `internal/users` | `jellytrack-auth` | Session management, local & Jellyfin login policies, OIDC/SSO integration, role enforcement, personal accounts & user directory helpers |
-| `internal/stats`, `internal/history`, `internal/cleanup` | `jellytrack-stats` | Dashboard aggregations, analytics, client ecosystem metrics, playback history filtering/export, orphan/unassigned cleanup routines |
-| `internal/backup` | `jellytrack-backup` | v2 AES-GCM encrypted backups, key rotation / re-encryption, atomic snapshot & restore, backup settings |
-| `internal/api`, `web/` | `jellytrack-web` | Axum HTTP router, `/api/*` REST & SSE endpoints, response compression, security headers, embedded `web/svelte` SPA serving |
-| `cmd/jellytrack`, `internal/scheduler` | `jellytrack-cli` | Binary CLI (`serve`, `healthcheck`, `decrypt-backup`, `reencrypt-backup`, `import-postgres`), background job scheduling, graceful shutdown |
+| Crate | Responsibility |
+| --- | --- |
+| `jellytrack-core` | Runtime config & `.env` loading, JSON logging, crypto/token helpers, proxy-aware client IP, MaxMind GeoIP, TLS 1.3 / `PQ_STRICT` policy |
+| `jellytrack-db` | SQLite/PostgreSQL pool open & PRAGMAs, `bind_query`, `schema_migrations` runner, `import-postgres` snapshot copier, reusable test DB helpers |
+| `jellytrack-jellyfin` | Jellyfin HTTP API client, server identity, catalog sync/reconciliation, provider adapter |
+| `jellytrack-plugin` | Jellyfin C# plugin event ingestion, API key lifecycle & caching, rate limiting, playback tracking, webhook/Discord notifications, telemetry settings |
+| `jellytrack-auth` | Session management, local & Jellyfin login policies, OIDC/SSO integration, role enforcement, personal accounts & user directory helpers |
+| `jellytrack-stats` | Dashboard aggregations, analytics, client ecosystem metrics, playback history filtering/export, orphan/unassigned cleanup routines |
+| `jellytrack-backup` | v2 AES-GCM encrypted backups, key rotation / re-encryption, atomic snapshot & restore, backup settings, history import (Playback Reporting, Jellystat) |
+| `jellytrack-web` | Axum HTTP router, `/api/*` REST & SSE endpoints, response compression, security headers, embedded `web/svelte` SPA serving |
+| `jellytrack-cli` | Binary CLI (`serve`, `healthcheck`, `decrypt-backup`, `reencrypt-backup`, `import-postgres`), background job scheduling, graceful shutdown |
 
 ## 3. Guidelines for Extending the Codebase
 
@@ -66,13 +66,13 @@ auth, plugin, stats, backup, jellyfin ──> db ──> core
 2. Never duplicate or fork `.sql` files inside `rust/` — `jellytrack-db` embeds the root `migrations/` directory directly at compile time.
 3. Verify idempotency and compatibility with existing `schema_migrations` tables via `cargo test --manifest-path rust/Cargo.toml -p jellytrack-db`.
 
-## 4. Parity & Compatibility Guarantees
+## 4. Compatibility guarantees
 
-- **Zero-downtime database compatibility**: Opens existing Go-created SQLite (`WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, `foreign_keys=ON`) and PostgreSQL databases seamlessly, honoring the existing `schema_migrations (version PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)` table.
+- **Zero-downtime database compatibility**: Opens SQLite databases created by every earlier version (`WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, `foreign_keys=ON`) and PostgreSQL databases seamlessly, honoring the existing `schema_migrations (version PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)` table.
 - **Svelte 5 frontend compatibility**: Serves the existing `web/svelte` bundle with identical `/api/*` JSON contracts, field names, status codes, security headers, and SPA fallback behavior.
 - **Jellyfin C# plugin compatibility**: Preserves `/api/plugin/events` payloads, authentication headers, rate limiting, multi-server identity resolution, and error semantics expected by `jellyfin-plugin-JellyTrack`.
-- **Backup format compatibility**: Reads, writes, decrypts, and re-encrypts v2 AES-GCM backups interoperably with the Go implementation using `BACKUP_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_PREVIOUS_KEYS`.
-- **CLI & healthcheck parity**: Matches Go binary subcommands (`serve` default, `healthcheck`, `decrypt-backup INPUT OUTPUT`, `reencrypt-backup INPUT OUTPUT`, `import-postgres --target PATH`) and `GET /api/health` (`200 OK`, `Cache-Control: no-store`, `{"status":"ok"}`).
+- **Backup format compatibility**: Reads, writes, decrypts, and re-encrypts v2 AES-GCM backups interchangeable with those of earlier versions, using `BACKUP_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_PREVIOUS_KEYS`.
+- **CLI & healthcheck**: subcommands (`serve` default, `healthcheck`, `decrypt-backup INPUT OUTPUT`, `reencrypt-backup INPUT OUTPUT`, `import-postgres --target PATH`) and `GET /api/health` (`200 OK`, `Cache-Control: no-store`, `{"status":"ok"}`).
 
 ## 5. Building, Running, Docker & CI
 
@@ -109,16 +109,17 @@ cargo build --manifest-path rust/Cargo.toml --release -p jellytrack-cli
 ./rust/target/release/jellytrack import-postgres --target ./jellytrack.db
 ```
 
-### Docker (`Dockerfile.rust`)
+### Docker
 
-`Dockerfile.rust` builds the Rust image independently of the Go `Dockerfile` in three stages:
+The root `Dockerfile` has these stages:
 1. **`frontend-build`** (`node:26-alpine`): compiles `frontend/` into `web/svelte`.
-2. **`builder`** (`rust:1-slim-trixie`): builds `--release --locked -p jellytrack-cli`, embedding canonical `migrations/` and the compiled `web/svelte` bundle.
-3. **`runner`** (`debian:trixie-slim`): minimal non-root (`1000:1000`) image with `/data/{backups,logs}`, `PORT=3000`, `VOLUME ["/data"]`, and `HEALTHCHECK` running `/app/jellytrack healthcheck`.
+2. **`builder`** (`rust:1-slim-trixie`): builds `--release --locked -p jellytrack-cli`, embedding `migrations/` and the compiled `web/svelte` bundle. It runs on the build machine and cross-compiles for amd64 or arm64.
+3. **`distroless`** (`--target distroless`): the same binary without a shell, user `65532:65532`.
+4. **`runner`** (`debian:trixie-slim`, default): minimal non-root (`1000:1000`) image with `/data/{backups,logs}`, `PORT=3000`, `VOLUME ["/data"]`, and `HEALTHCHECK` running `/app/jellytrack healthcheck`.
 
 ```bash
-docker build -f Dockerfile.rust -t jellytrack:rust .
-docker run -p 3000:3000 -v jellytrack_data:/data jellytrack:rust
+docker build -t jellytrack .
+docker run -p 3000:3000 -v jellytrack_data:/data jellytrack
 ```
 
 ### PostgreSQL tests

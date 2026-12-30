@@ -61,8 +61,6 @@ pub fn oidc_profile_name(claims: &Map<String, Value>) -> String {
 /// cannot freely edit at the provider (signed Jellyfin IDs, operator-vouched
 /// `OIDC_USERNAME_CLAIM`, `sub`, `preferred_username`, `username`, or `email` when
 /// `email_verified == true`).
-///
-/// Mirrors Go's `oidcIdentityProven`.
 pub fn oidc_identity_proven_with<F>(
     claims: &Map<String, Value>,
     account: &AuthenticatedUser,
@@ -122,8 +120,6 @@ where
 }
 
 /// Reconciles verified OIDC ID-token claims to a Jellyfin account and server ID.
-///
-/// Mirrors Go's `Manager.oidcAccount`.
 pub async fn oidc_account<F>(
     db: &Database,
     claims: &Map<String, Value>,

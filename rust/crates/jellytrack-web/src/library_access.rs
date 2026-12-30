@@ -1,7 +1,6 @@
 //! Per-user library access enforcement and short-TTL caching.
 //!
-//! Mirrors Go's `internal/api/library_access.go`: unavailable or ambiguous
-//! server permissions fail closed (`1=0`).
+//! Unavailable or ambiguous server permissions fail closed (`1=0`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -158,8 +157,6 @@ pub async fn library_access_clause(
 }
 
 /// Evaluates fresh library access permissions without using the cross-request cache.
-///
-/// Mirrors Go's `Handler.libraryAccessClauseFresh(r, alias)`.
 pub async fn library_access_clause_fresh(
     state: &AppState,
     principal: Option<&Principal>,

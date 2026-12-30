@@ -1,6 +1,4 @@
 //! Media catalog, streams, remote sessions, and Jellyfin image proxy routes.
-//!
-//! Ports Go's `internal/api/{media_handlers,media_metrics,media_recovery,stream_handlers,stream_recovery,proxy_handlers,multiserver_sessions}.go`.
 
 pub mod live_metadata;
 pub mod media_analysis;

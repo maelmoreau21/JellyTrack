@@ -126,6 +126,51 @@ async fn postgres_sync_stores_dates_and_its_own_state() {
 }
 
 #[tokio::test]
+async fn postgres_sync_merges_a_replaced_film_with_its_history() {
+    let Some(test_db) = TestDatabase::postgres_from_env(TEST_POSTGRES_URL_ENV)
+        .await
+        .unwrap()
+    else {
+        return;
+    };
+    let Database::Postgres(pool) = test_db.db() else {
+        panic!("expected postgres");
+    };
+    let url = spawn_mock_server(jellyfin(FILMS, |_| {
+        r#"{"Items":[{"Id":"new","Name":"John Wick","Type":"Movie","ProviderIds":{"Tmdb":"245891"}}]}"#
+    }))
+    .await;
+    sqlx::query(
+        r#"INSERT INTO "Server"("id","jellyfinServerId","name","url","jellyfinApiKey") VALUES('s','js','S',$1,'key')"#,
+    )
+    .bind(&url)
+    .execute(pool)
+    .await
+    .unwrap();
+    for sql in [
+        r#"INSERT INTO "Media"("id","serverId","jellyfinMediaId","title","type","providerIds") VALUES('old','s','old','John Wick','Movie','{"Tmdb":"245891"}'),('duplicate','s','new','John Wick','Movie','{"Tmdb":"245891"}')"#,
+        r#"INSERT INTO "PlaybackHistory"("id","serverId","mediaId","playMethod") VALUES('p-old','s','old','DirectPlay'),('p-new','s','duplicate','DirectPlay')"#,
+    ] {
+        sqlx::query(sql).execute(pool).await.unwrap();
+    }
+
+    sync_all_servers(test_db.db(), false).await.unwrap();
+
+    let media: Vec<(String, String)> =
+        sqlx::query_as(r#"SELECT "id","jellyfinMediaId" FROM "Media""#)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(media, [("old".to_owned(), "new".to_owned())]);
+    let kept: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "PlaybackHistory" WHERE "mediaId"='old'"#)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, 2);
+}
+
+#[tokio::test]
 async fn failed_sync_reports_what_it_already_stored() {
     let test_db = TestDatabase::sqlite_memory().await.unwrap();
     let pool = test_db.as_sqlite().unwrap();

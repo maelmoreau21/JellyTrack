@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::item_json::Item;
+use crate::item_json::{Item, null_default};
 
 /// Jellyfin's built-in local authentication provider ID.
 pub const LOCAL_AUTHENTICATION_PROVIDER: &str =
@@ -15,13 +15,13 @@ pub const LDAP_AUTHENTICATION_PROVIDER: &str =
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SystemInfo {
     /// Jellyfin server identifier.
-    #[serde(rename = "Id", default)]
+    #[serde(rename = "Id", default, deserialize_with = "null_default")]
     pub id: String,
     /// Human-readable server name.
-    #[serde(rename = "ServerName", default)]
+    #[serde(rename = "ServerName", default, deserialize_with = "null_default")]
     pub server_name: String,
     /// Jellyfin server version string.
-    #[serde(rename = "Version", default)]
+    #[serde(rename = "Version", default, deserialize_with = "null_default")]
     pub version: String,
 }
 
@@ -29,19 +29,23 @@ pub struct SystemInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct User {
     /// Jellyfin user ID.
-    #[serde(rename = "Id", default)]
+    #[serde(rename = "Id", default, deserialize_with = "null_default")]
     pub id: String,
     /// Username.
-    #[serde(rename = "Name", default)]
+    #[serde(rename = "Name", default, deserialize_with = "null_default")]
     pub name: String,
     /// Last activity timestamp (RFC 3339).
-    #[serde(rename = "LastActivityDate", default)]
+    #[serde(
+        rename = "LastActivityDate",
+        default,
+        deserialize_with = "null_default"
+    )]
     pub last_activity_date: String,
     /// Last login timestamp (RFC 3339).
-    #[serde(rename = "LastLoginDate", default)]
+    #[serde(rename = "LastLoginDate", default, deserialize_with = "null_default")]
     pub last_login_date: String,
     /// User access policy, when the server reports it.
-    #[serde(rename = "Policy", default)]
+    #[serde(rename = "Policy", default, deserialize_with = "null_default")]
     pub policy: Option<AuthenticatedUserPolicy>,
 }
 
@@ -49,13 +53,13 @@ pub struct User {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Library {
     /// Jellyfin library item ID (`ItemId`).
-    #[serde(rename = "ItemId", default)]
+    #[serde(rename = "ItemId", default, deserialize_with = "null_default")]
     pub id: String,
     /// Library display name.
-    #[serde(rename = "Name", default)]
+    #[serde(rename = "Name", default, deserialize_with = "null_default")]
     pub name: String,
     /// Collection type (e.g. `movies`, `tvshows`, `music`).
-    #[serde(rename = "CollectionType", default)]
+    #[serde(rename = "CollectionType", default, deserialize_with = "null_default")]
     pub collection_type: String,
 }
 
@@ -63,10 +67,10 @@ pub struct Library {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PlayState {
     /// Playback position in ticks.
-    #[serde(rename = "PositionTicks", default)]
+    #[serde(rename = "PositionTicks", default, deserialize_with = "null_default")]
     pub position_ticks: i64,
     /// Whether playback is currently paused.
-    #[serde(rename = "IsPaused", default)]
+    #[serde(rename = "IsPaused", default, deserialize_with = "null_default")]
     pub is_paused: bool,
 }
 
@@ -74,28 +78,28 @@ pub struct PlayState {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Session {
     /// Jellyfin session ID.
-    #[serde(rename = "Id", default)]
+    #[serde(rename = "Id", default, deserialize_with = "null_default")]
     pub id: String,
     /// User ID for this session.
-    #[serde(rename = "UserId", default)]
+    #[serde(rename = "UserId", default, deserialize_with = "null_default")]
     pub user_id: String,
     /// Username for this session.
-    #[serde(rename = "UserName", default)]
+    #[serde(rename = "UserName", default, deserialize_with = "null_default")]
     pub user_name: String,
     /// Client application name.
-    #[serde(rename = "Client", default)]
+    #[serde(rename = "Client", default, deserialize_with = "null_default")]
     pub client: String,
     /// Device name.
-    #[serde(rename = "DeviceName", default)]
+    #[serde(rename = "DeviceName", default, deserialize_with = "null_default")]
     pub device_name: String,
     /// Currently playing media item, if any.
-    #[serde(rename = "NowPlayingItem", default)]
+    #[serde(rename = "NowPlayingItem", default, deserialize_with = "null_default")]
     pub now_playing_item: Option<Item>,
     /// Playback position and pause state.
-    #[serde(rename = "PlayState", default)]
+    #[serde(rename = "PlayState", default, deserialize_with = "null_default")]
     pub play_state: PlayState,
     /// Client remote IP endpoint.
-    #[serde(rename = "RemoteEndPoint", default)]
+    #[serde(rename = "RemoteEndPoint", default, deserialize_with = "null_default")]
     pub remote_end_point: String,
 }
 
@@ -103,19 +107,27 @@ pub struct Session {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AuthenticatedUserPolicy {
     /// Whether the user has Jellyfin administrator privileges.
-    #[serde(rename = "IsAdministrator", default)]
+    #[serde(rename = "IsAdministrator", default, deserialize_with = "null_default")]
     pub is_administrator: bool,
     /// Configured Jellyfin authentication provider class name.
-    #[serde(rename = "AuthenticationProviderId", default)]
+    #[serde(
+        rename = "AuthenticationProviderId",
+        default,
+        deserialize_with = "null_default"
+    )]
     pub authentication_provider_id: String,
     /// Whether the account is disabled in Jellyfin.
-    #[serde(rename = "IsDisabled", default)]
+    #[serde(rename = "IsDisabled", default, deserialize_with = "null_default")]
     pub is_disabled: bool,
     /// Whether the user has access to all media libraries.
-    #[serde(rename = "EnableAllFolders", default)]
+    #[serde(
+        rename = "EnableAllFolders",
+        default,
+        deserialize_with = "null_default"
+    )]
     pub enable_all_folders: bool,
     /// Explicitly enabled library folder IDs when `enable_all_folders` is false.
-    #[serde(rename = "EnabledFolders", default)]
+    #[serde(rename = "EnabledFolders", default, deserialize_with = "null_default")]
     pub enabled_folders: Vec<String>,
 }
 
@@ -123,27 +135,31 @@ pub struct AuthenticatedUserPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AuthenticatedUser {
     /// Jellyfin user ID.
-    #[serde(rename = "Id", default)]
+    #[serde(rename = "Id", default, deserialize_with = "null_default")]
     pub id: String,
     /// Username.
-    #[serde(rename = "Name", default)]
+    #[serde(rename = "Name", default, deserialize_with = "null_default")]
     pub name: String,
     /// User access policy.
-    #[serde(rename = "Policy", default)]
+    #[serde(rename = "Policy", default, deserialize_with = "null_default")]
     pub policy: AuthenticatedUserPolicy,
 }
 
 #[derive(Deserialize)]
 pub(super) struct ItemPage {
-    #[serde(rename = "Items", default)]
+    #[serde(rename = "Items", default, deserialize_with = "null_default")]
     pub(super) items: Vec<Item>,
-    #[serde(rename = "TotalRecordCount", default)]
+    #[serde(
+        rename = "TotalRecordCount",
+        default,
+        deserialize_with = "null_default"
+    )]
     pub(super) total_record_count: usize,
 }
 
 #[derive(Deserialize)]
 pub(super) struct UsersQueryResponse {
-    #[serde(rename = "Items", default)]
+    #[serde(rename = "Items", default, deserialize_with = "null_default")]
     pub(super) items: Vec<User>,
 }
 
@@ -162,7 +178,9 @@ pub fn item_resolution(item: &Item) -> Option<&'static str> {
     result
 }
 
-/// Maps video pixel dimensions to a resolution label matching Go's `resolutionLabel`.
+/// Maps video pixel dimensions to a resolution label.
+///
+/// Either dimension is enough: a cropped film keeps the width of its format.
 pub fn resolution_label(width: i32, height: i32) -> Option<&'static str> {
     if width <= 0 || height <= 0 {
         return None;

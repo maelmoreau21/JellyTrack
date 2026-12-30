@@ -1,6 +1,4 @@
 //! SSO presentation label lookup from `"GlobalSettings"`.
-//!
-//! Mirrors Go's `internal/auth/sso_label.go`.
 
 use jellytrack_db::Database;
 use serde_json::Value;

@@ -23,8 +23,6 @@ pub enum Database {
 
 impl Database {
     /// Opens, pings, migrates, and optimizes the database configured in `cfg`.
-    ///
-    /// Matches Go's `database.Open(ctx, cfg)` lifecycle.
     pub async fn open(cfg: &Config) -> DbResult<Self> {
         open::open_database(cfg).await
     }

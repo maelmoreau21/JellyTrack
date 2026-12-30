@@ -1,7 +1,5 @@
 //! SQLite integration tests for `jellytrack_stats` dashboard, analytics,
 //! filters, and completion parity.
-//!
-//! Mirrors Go's `internal/stats/*_test.go`.
 
 use std::collections::HashMap;
 
@@ -113,7 +111,7 @@ async fn full_dashboard_populated_and_json_contract() -> TestResult {
     assert_eq!(res.client_category_data.len(), 1);
     assert_eq!(res.client_category_data[0].category, "TV");
 
-    // Verify camelCase JSON contract matches Go tags
+    // The interface reads these camelCase names
     let json = serde_json::to_value(&res)?;
     assert_eq!(json["periodDays"], 7);
     assert_eq!(json["totalPlays"], 1);

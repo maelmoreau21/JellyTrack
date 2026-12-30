@@ -1,5 +1,4 @@
-//! Multi-server legacy alias identity verification matching Go's
-//! `internal/plugin/legacy_server_identity.go`.
+//! Multi-server legacy alias identity verification.
 //!
 //! Older JellyTrack installations used aliases such as `"master"` or `"srv:host"`
 //! before the plugin started emitting Jellyfin's `SystemId`. This module resolves

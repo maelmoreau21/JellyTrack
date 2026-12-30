@@ -1,6 +1,4 @@
 //! Stream telemetry drill-down handler (`GET /api/streams/telemetry`).
-//!
-//! Mirrors Go's `internal/api/stream_recovery.go`.
 
 use std::collections::HashMap;
 

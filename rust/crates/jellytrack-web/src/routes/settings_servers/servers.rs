@@ -1,8 +1,5 @@
 //! Jellyfin server list (`GET /api/settings/jellyfin-servers`) and catalog sync trigger
 //! (`POST /api/sync`).
-//!
-//! Mirrors Go's `internal/api/settings_servers.go` (`recoveredServers`) and `sync` in
-//! `internal/api/server_handlers.go`.
 
 use std::str::FromStr as _;
 use std::sync::Arc;
@@ -77,6 +74,7 @@ pub async fn list_servers(State(state): State<AppState>) -> Response {
         } else {
             cfg.url.trim_end_matches('/') == primary_url
         };
+        let db = state.db.clone();
         join_set.spawn(async move {
             let _permit = sem.acquire_owned().await;
             let mut item = json!({
@@ -95,6 +93,14 @@ pub async fn list_servers(State(state): State<AppState>) -> Response {
             });
             if let Some(fields) = item.as_object_mut() {
                 fields.extend(connection_fields(&cfg).await);
+                // The health page shows the same state as this one.
+                if let Some(online) = match fields["connectionState"].as_str() {
+                    Some("online") => Some(true),
+                    Some("offline") => Some(false),
+                    _ => None,
+                } {
+                    let _ = db.record_server_connection(&cfg.id, online, None).await;
+                }
             }
             (idx, item)
         });

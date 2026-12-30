@@ -1,6 +1,4 @@
 //! Request query & cookie filter parsing for dashboard and analytics routes.
-//!
-//! Mirrors Go's `internal/api/filters.go` and `getServerScope`.
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -59,8 +57,6 @@ pub fn split_filter_values(raw: &str) -> Vec<String> {
 }
 
 /// Builds a validated [`DashboardFilter`] from HTTP headers and query parameters.
-///
-/// Mirrors Go's `dashboardFilter(r, defaultDays)` error messages and defaults.
 pub fn dashboard_filter<S: BuildHasher>(
     headers: &HeaderMap,
     query: &HashMap<String, String, S>,

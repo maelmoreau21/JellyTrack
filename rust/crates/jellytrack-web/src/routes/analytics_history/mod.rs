@@ -1,6 +1,4 @@
 //! Dashboard, analytics, heatmap, geo, navigation, newsletter, and history routes.
-//!
-//! Mirrors Go's `internal/api/{analysis_handlers,analytics_recovery,heatmap_handlers,geo_recovery,history_handlers,history_recovery,history_chart_filters,history_export,navigation}.go`.
 
 pub mod analysis;
 pub mod geo;

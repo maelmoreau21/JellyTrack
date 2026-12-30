@@ -1,0 +1,1 @@
+function e(e){return window.JellyTrackNavigation.icon(e)}export{e as t};

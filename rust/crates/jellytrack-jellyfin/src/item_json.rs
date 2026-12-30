@@ -1,7 +1,6 @@
 //! Custom JSON deserialization for Jellyfin [`Item`] payloads.
 //!
-//! Mirrors Go's `internal/jellyfin/item_json.go`: Jellyfin sends credits inside
-//! `People` (`{Name, Type}`) and studios as `NameGuidPair` objects (`{Name, Id}`),
+//! Jellyfin sends credits inside `People` (`{Name, Type}`) and studios as `NameGuidPair` objects (`{Name, Id}`),
 //! while older/imported catalogs may supply plain string arrays for `Directors`,
 //! `Actors`, and `Studios`.
 
@@ -10,17 +9,27 @@ use std::collections::HashMap;
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 
+/// Reads an explicit `null` like an absent field: a single one must not make a whole
+/// page of users or items unreadable.
+pub(crate) fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Option::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
 /// Video/audio/subtitle stream metadata nested under [`MediaSource`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MediaStream {
     /// Stream type (e.g. `"Video"`, `"Audio"`, `"Subtitle"`).
-    #[serde(rename = "Type", default)]
+    #[serde(rename = "Type", default, deserialize_with = "null_default")]
     pub stream_type: String,
     /// Video width in pixels.
-    #[serde(rename = "Width", default)]
+    #[serde(rename = "Width", default, deserialize_with = "null_default")]
     pub width: i32,
     /// Video height in pixels.
-    #[serde(rename = "Height", default)]
+    #[serde(rename = "Height", default, deserialize_with = "null_default")]
     pub height: i32,
 }
 
@@ -28,10 +37,10 @@ pub struct MediaStream {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MediaSource {
     /// File size in bytes.
-    #[serde(rename = "Size", default)]
+    #[serde(rename = "Size", default, deserialize_with = "null_default")]
     pub size: i64,
     /// Streams belonging to this media source.
-    #[serde(rename = "MediaStreams", default)]
+    #[serde(rename = "MediaStreams", default, deserialize_with = "null_default")]
     pub media_streams: Vec<MediaStream>,
 }
 
@@ -90,15 +99,15 @@ pub struct Item {
 
 #[derive(Deserialize)]
 struct WirePerson {
-    #[serde(rename = "Name", default)]
+    #[serde(rename = "Name", default, deserialize_with = "null_default")]
     name: String,
-    #[serde(rename = "Type", default)]
+    #[serde(rename = "Type", default, deserialize_with = "null_default")]
     person_type: String,
 }
 
 #[derive(Deserialize)]
 struct WireStudioObj {
-    #[serde(rename = "Name", default)]
+    #[serde(rename = "Name", default, deserialize_with = "null_default")]
     name: String,
 }
 
@@ -112,7 +121,7 @@ enum WireStudio {
 #[derive(Deserialize)]
 struct WireItem {
     #[serde(rename = "ProviderIds", default)]
-    provider_ids: Option<HashMap<String, String>>,
+    provider_ids: Option<HashMap<String, Option<String>>>,
     #[serde(rename = "Id", default)]
     id: Option<String>,
     #[serde(rename = "Name", default)]
@@ -180,7 +189,12 @@ impl<'de> Deserialize<'de> for Item {
         }
 
         Ok(Self {
-            provider_ids: wire.provider_ids.unwrap_or_default(),
+            provider_ids: wire
+                .provider_ids
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(provider, id)| Some((provider, id?)))
+                .collect(),
             id: wire.id.unwrap_or_default(),
             name: wire.name.unwrap_or_default(),
             item_type: wire.item_type.unwrap_or_default(),
@@ -233,6 +247,28 @@ mod tests {
 
         let malformed = serde_json::from_str::<Page>(r#"{"Items":[{"Studios":[123]}]}"#);
         assert!(malformed.is_err(), "malformed studio should be rejected");
+    }
+
+    #[test]
+    fn null_fields_read_like_absent_ones() {
+        let page: Page = serde_json::from_str(
+            r#"{"Items":[{"Id":"m","Name":null,"ProviderIds":{"Tmdb":null,"Imdb":"tt1"},"People":[{"Name":null,"Type":null}],"Studios":[{"Name":null}],"MediaSources":[{"Size":null,"MediaStreams":null},{"MediaStreams":[{"Type":null,"Width":null,"Height":null}]}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            page.items[0].provider_ids,
+            HashMap::from([("Imdb".to_owned(), "tt1".to_owned())])
+        );
+
+        let users: Vec<crate::User> =
+            serde_json::from_str(r#"[{"Id":"u","Name":"Alice","LastActivityDate":null,"Policy":{"EnabledFolders":null}}]"#)
+                .unwrap();
+        assert_eq!(users[0].name, "Alice");
+        let sessions: Vec<crate::Session> = serde_json::from_str(
+            r#"[{"Id":"s","UserId":null,"PlayState":null,"NowPlayingItem":null}]"#,
+        )
+        .unwrap();
+        assert_eq!(sessions[0].id, "s");
     }
 
     #[test]

@@ -1,7 +1,5 @@
 //! SQLite/PostgreSQL parity helpers, cumulative completion calculations, and
 //! telemetry normalization.
-//!
-//! Mirrors Go's `internal/stats/parity.go`.
 
 mod completion;
 
@@ -134,8 +132,7 @@ pub fn heatmap_bucket_expr(column: &str, precision: usize) -> String {
     format!("substr(CAST({column} AS TEXT), 1, {precision})")
 }
 
-/// Rounds `val` to `decimals` decimal places using round-half-away-from-zero
-/// (matching Go's `math.Round`).
+/// Rounds `val` to `decimals` decimal places using round-half-away-from-zero.
 pub fn round_decimals(val: f64, decimals: u32) -> f64 {
     let factor = 10_f64.powi(i32::try_from(decimals).unwrap_or(0));
     (val * factor).round() / factor
@@ -221,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn language_tag_normalization_matches_go() {
+    fn language_tags_are_normalized() {
         assert_eq!(normalize_language_tag("fre"), "FR");
         assert_eq!(normalize_language_tag("fra (Forced)"), "FR");
         assert_eq!(normalize_language_tag("en_US"), "EN");

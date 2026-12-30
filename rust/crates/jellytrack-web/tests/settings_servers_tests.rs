@@ -533,7 +533,7 @@ async fn server_plugin_key_copy_rotate_revoke_and_no_secret_leak() {
 }
 
 #[tokio::test]
-async fn monthly_discord_payload_matches_go_format_and_excludes_zapping() {
+async fn monthly_discord_payload_excludes_zapping() {
     let (db, app, admin_cookie, _) = test_app().await;
 
     for q in [

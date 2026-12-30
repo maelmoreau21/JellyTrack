@@ -1,6 +1,4 @@
 //! Library collection summaries (`GET /api/media/collections`).
-//!
-//! Mirrors Go's `recoveredMediaCollections`.
 
 use std::collections::HashMap;
 

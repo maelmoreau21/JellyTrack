@@ -1,0 +1,1 @@
+import{L as e,_t as t,gt as a,k as r,l,n,st as o,z as s}from"./Cl4PhhDk.js";var c=new Set([`$$slots`,`$$events`,`$$legacy`,`app`,`id`,`draw`]),i=s(`<canvas></canvas>`);function u(s,u){t(u,!0);let d=n(u,c);o(()=>{u.draw(u.app.ChartHelper,u.id)}),r(()=>u.app.ChartHelper.destroy(u.id));var f=i();l(f,()=>({id:u.id,...d})),e(s,f),a()}export{u as t};

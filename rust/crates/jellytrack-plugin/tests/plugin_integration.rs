@@ -1,5 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "plugin_integration/contract.rs"]
+mod contract;
+#[path = "plugin_integration/envelope.rs"]
+mod envelope;
+#[path = "plugin_integration/server_identity.rs"]
+mod server_identity;
+#[path = "plugin_integration/sessions.rs"]
+mod sessions;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -7,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use jellytrack_db::TestDatabase;
@@ -142,6 +151,16 @@ async fn send_raw(handler: &PluginHandler, key: &str, raw_body: &str) -> PluginR
             ..Default::default()
         })
         .await
+}
+
+/// Serves `app` on a loopback port and returns its address.
+async fn spawn(app: Router) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{address}")
 }
 
 async fn query_i64(db: &TestDatabase, sql: &str) -> i64 {

@@ -1,8 +1,5 @@
 //! Administrative user duplicate detection, orphan SSO cleanup, merging,
 //! deleted-user pruning against Jellyfin, and single-user deletion routes.
-//!
-//! Mirrors Go's `adminUserDuplicates`, `adminUserMerge`, `adminUserSyncDeleted`,
-//! and `adminDeleteUser` in `internal/api/admin_handlers.go`.
 
 use std::collections::HashSet;
 use std::time::Duration;

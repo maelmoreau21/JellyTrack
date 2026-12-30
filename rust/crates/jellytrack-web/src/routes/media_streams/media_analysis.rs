@@ -1,6 +1,4 @@
 //! Admin media analysis and binge/taste insights (`GET /api/media/analysis`).
-//!
-//! Mirrors Go's `recoveredMediaAnalysis` and `recoveredMediaInsights`.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

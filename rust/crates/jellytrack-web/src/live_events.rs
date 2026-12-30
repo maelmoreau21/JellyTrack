@@ -1,9 +1,8 @@
 //! Server-Sent Events (`GET /api/dashboard/live`) streaming dashboard snapshots.
 //!
-//! Mirrors Go's `internal/api/live_events.go`: re-authorizes admin credentials on
-//! every tick, emits `event: revoked` if session was invalidated, streams
-//! `streams` (every 2s), `hardware` (every 10s), and `health` (every 30s) up to
-//! a 24s reconnect window, and sends `: heartbeat` comments when unchanged.
+//! Re-authorizes the administrator on every tick, emits `event: revoked` once the
+//! session is invalidated, streams `streams` (every 2s), `hardware` (every 10s), and
+//! `health` (every 30s) up to a 24s reconnect window, and sends `: heartbeat` comments when unchanged.
 
 use std::convert::Infallible;
 use std::time::{Duration, Instant};

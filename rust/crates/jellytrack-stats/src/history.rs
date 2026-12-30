@@ -1,10 +1,10 @@
 //! Playback history SQL helpers.
-//!
-//! Mirrors Go's `internal/history/history.go`.
 
 /// Returns the SQL condition that excludes short "zapped" sessions (`< 60s`)
 /// while always preserving completed downloads and currently active streams
 /// (`endedAt IS NULL`).
+///
+/// Migration 010 indexes exactly this predicate: a different one stops using the index.
 pub fn zapping_clause(alias: &str) -> String {
     let prefix = if alias.is_empty() {
         String::new()

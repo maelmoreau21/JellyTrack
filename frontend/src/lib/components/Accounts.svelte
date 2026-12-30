@@ -92,15 +92,15 @@
   <h1>{t('ui.myJellyfinAccounts')}</h1>
   {#if multiServer}
     <p>{t('ui.combineYourPersonalStatisticsEachAccount')}</p>
-    <details style="margin: 1rem 0;"><summary>{t('ui.howDoILinkAnotherAccount')}</summary><ol style="padding-left: 1.5rem;"><li>{t('ui.signInToTheSecondAccount')}</li><li>{t('ui.comeBackToThisWindowAnd')}</li></ol></details>
-    <div style="margin: 1rem 0;">
+    <details class="u-m-1-0"><summary>{t('ui.howDoILinkAnotherAccount')}</summary><ol class="u-pl-1_5"><li>{t('ui.signInToTheSecondAccount')}</li><li>{t('ui.comeBackToThisWindowAnd')}</li></ol></details>
+    <div class="u-m-1-0">
       {#each accounts as account}
-        <p style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem;"><span>{account.username + ' — ' + account.serverName + (account.current ? ` (${t('ui.currentSession')})` : '')}</span>{#if accounts.length > 1}<button class="btn btn-secondary" disabled={unlinking[account.id]} onclick={() => unlink(account.id)}>{t('ui.unlink')}</button>{/if}</p>
+        <p class="u-flex u-wrap-wrap u-items-center u-gap-0_5 u-mb-0_75"><span>{account.username + ' — ' + account.serverName + (account.current ? ` (${t('ui.currentSession')})` : '')}</span>{#if accounts.length > 1}<button class="btn btn-secondary" disabled={unlinking[account.id]} onclick={() => unlink(account.id)}>{t('ui.unlink')}</button>{/if}</p>
       {/each}
     </div>
     <button class="btn btn-secondary" disabled={proving} onclick={proof}>{t('ui.generateACodeForThisAccount')}</button>
-    <output style="overflow-wrap: anywhere; display: block; margin: 1rem 0;" hidden={!showCode}>{code}</output>
-    <form style="display: grid; gap: 0.75rem; margin: 1rem 0;" onsubmit={link}><label>{t('ui.codeOfTheAccountToLink')} <input class="form-input" required autocomplete="off" maxlength="43" bind:value={input}></label><button class="btn btn-primary" disabled={submitting}>{t('ui.linkMyAccount')}</button></form>
+    <output class="u-break-anywhere u-block u-m-1-0" hidden={!showCode}>{code}</output>
+    <form class="u-grid u-gap-0_75 u-m-1-0" onsubmit={link}><label>{t('ui.codeOfTheAccountToLink')} <input class="form-input" required autocomplete="off" maxlength="43" bind:value={input}></label><button class="btn btn-primary" disabled={submitting}>{t('ui.linkMyAccount')}</button></form>
     <a class="btn btn-secondary" href="/wrapped/me?combined=1" data-link>{t('ui.myPrivateMultiServerWrapped')}</a>
   {:else}
     <p>{t('ui.accountLinkingIsAvailableOnlyWith')}</p>

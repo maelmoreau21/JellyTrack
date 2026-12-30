@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { serveStatic } from './qa-static.mjs';
 
@@ -8,6 +8,9 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base=`http://127.0.0.1:${server.address().port}`;
 const output=new URL('../../scratch/frontend-sveltekit-settings-qa/',import.meta.url);
 await mkdir(output,{recursive:true});
+// Buttons are found by their key: rewording a text must not break this test.
+const messages=JSON.parse(await readFile(new URL('../static/assets/messages/fr.json',import.meta.url),'utf8'));
+const text=key=>key.split('.').reduce((value,part)=>value[part],messages);
 const browser=await chromium.launch();
 const report=[];
 try {
@@ -48,9 +51,10 @@ try {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${tab} no horizontal overflow at ${width}`);
   // Temporarily release the application's viewport scroll container so the
   // screenshot includes the entire settings page, including its lower forms.
-  const captureStyle=await page.addStyleTag({content:'.main-wrapper { height:auto!important; max-height:none!important; overflow:visible!important; } #app-root { height:auto!important; } body { overflow:auto!important; }'});
+  // A constructed sheet, because the page's policy refuses injected style tags.
+  await page.evaluate(css=>{const sheet=new CSSStyleSheet();sheet.replaceSync(css);document.adoptedStyleSheets=[sheet];},'.main-wrapper { height:auto!important; max-height:none!important; overflow:visible!important; } #app-root { height:auto!important; } body { overflow:auto!important; }');
   await page.locator('.settings-modern').screenshot({path:new URL(`${tab.replace('/','-')}-${width}-${theme}.png`,output).pathname.replace(/^\/([A-Za-z]:)/,'$1')});
-  await captureStyle.evaluate(style=>style.remove());
+  await page.evaluate(()=>{document.adoptedStyleSheets=[];});
   if(tab==='jellyfin'){
    const card=page.locator('.settings-server-card').first();
    await card.locator('.settings-card-header button').first().click();
@@ -59,15 +63,15 @@ try {
    await page.locator('.settings-message.success').waitFor();assert.equal(servers[0].name,'Principal renommé');
    assert.ok(!calls.at(-1).body.apiKey,'empty edit key preserves saved credential');
    await card.locator('summary').click();
-   await card.getByRole('button',{name:'Copier la clé',exact:true}).click();
+   await card.getByRole('button',{name:text('settings.copyKey'),exact:true}).click();
    await page.locator('.settings-message.success').waitFor();assert.equal(calls.at(-1).body.id,'s1');assert.equal(calls.at(-1).body.regenerate,false);
-   await card.getByRole('button',{name:'Régénérer la clé du serveur',exact:true}).click();
+   await card.getByRole('button',{name:text('settings.deriveServerKey'),exact:true}).click();
    await page.locator('.settings-message.success').waitFor();assert.equal(calls.at(-1).body.regenerate,true);
-   await page.locator('.settings-card').filter({has:page.locator('h2', {hasText:'Ajouter'})}).getByRole('button',{name:'Ajouter un serveur',exact:true}).click();
+   await page.locator('.settings-card').filter({has:page.locator('h2', {hasText:'Ajouter'})}).getByRole('button',{name:text('settings.addServer'),exact:true}).click();
    const add=page.locator('form[data-form=add-server]');
    await add.locator('[name=name]').fill('Nouveau');await add.locator('[name=url]').fill('https://new.example.test');await add.locator('[name=apiKey]').fill('qa-api-key');
    await add.locator('[type=submit]').click();await page.locator('.settings-message.success').waitFor();assert.equal(servers.length,3);
-   await page.locator('.settings-server-card').filter({hasText:'Nouveau'}).getByRole('button',{name:'Supprimer',exact:true}).click();
+   await page.locator('.settings-server-card').filter({hasText:'Nouveau'}).getByRole('button',{name:text('common.delete'),exact:true}).click();
    await page.locator('.settings-message.success').waitFor();assert.equal(servers.length,2);
    await page.locator('.settings-extra summary').click();const form=page.locator('form[data-form=locale]');
    await form.locator('[name=ssoButtonLabel]').fill('Se connecter');await form.locator('[type=submit]').click();
@@ -83,7 +87,7 @@ try {
    await form.locator('[type=submit]').click();await page.locator('.settings-message.success').waitFor();
    assert.equal(model.excludedLibraries.includes('srvlib|s2|Films'),true,'same-name libraries remain server-scoped');
   }else{
-   await page.getByRole('button',{name:'Équilibré',exact:true}).click();
+   await page.getByRole('button',{name:text('settings.telemetryPresetBalanced'),exact:true}).click();
    const telemetry=page.locator('form[data-form=telemetry]');
    assert.equal(await telemetry.locator('[name=playingIntervalSeconds]').inputValue(),'15');
    await telemetry.locator('[name=mergeWindowSeconds]').fill('0');await telemetry.locator('[type=submit]').click();

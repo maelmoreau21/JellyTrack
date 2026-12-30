@@ -1,8 +1,5 @@
 //! Global settings read (`GET /api/settings`) and SSO configuration endpoints
 //! (`GET /api/settings/sso`, `PUT /api/settings/sso`).
-//!
-//! Mirrors Go's `internal/api/settings_handlers.go` and `getSSO`/`updateSSO`
-//! in `internal/api/admin_handlers.go`.
 
 use axum::extract::State;
 use axum::http::StatusCode;

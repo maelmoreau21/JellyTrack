@@ -68,7 +68,7 @@ pub fn top_profile_count<S: BuildHasher>(
 }
 
 /// Evaluates cumulative completion percentage and bucket (`completed`, `partial`,
-/// `abandoned`, `skipped`) matching Go's `profileCompletion`.
+/// `abandoned`, `skipped`).
 pub fn profile_completion(watched: i64, runtime: i64, kind: &str) -> (f64, &'static str) {
     if watched <= 0 || runtime <= 0 {
         return (0.0, "skipped");
@@ -515,8 +515,6 @@ fn compute_best_streak(unique_dates: &BTreeSet<NaiveDate>) -> usize {
 }
 
 /// Computes `(stats, activity30d, charts)` from a slice of [`ProfileSession`]s.
-///
-/// Mirrors Go's `aggregateProfileSessions` / `aggregateProfileStream` exactly.
 pub fn aggregate_profile_sessions(
     sessions: &[ProfileSession],
     now: DateTime<Utc>,

@@ -1,6 +1,6 @@
 //! Shared HTTP client for every request sent to a configured media server.
 //!
-//! Mirrors Go's `security.ServerHTTPClient`: no redirects, no ambient proxy, TLS
+//! No redirects, no ambient proxy, TLS
 //! 1.3 only, and resolved addresses are checked at dial time against cloud
 //! metadata ranges and `REQUIRE_TLS_UPSTREAM`. Connections are pooled, so callers
 //! set their own deadline with [`reqwest::RequestBuilder::timeout`].

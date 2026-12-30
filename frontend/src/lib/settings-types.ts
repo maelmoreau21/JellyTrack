@@ -6,6 +6,5 @@ export interface SettingsContext {
   signal?: AbortSignal;
   user: { isAdmin?: boolean } | null;
   navigate(url: string): unknown;
-  tabs: string;
   page: 'jellyfin' | 'media' | 'plugin/security';
 }

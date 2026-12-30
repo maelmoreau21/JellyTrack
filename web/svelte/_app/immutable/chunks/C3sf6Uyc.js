@@ -1,0 +1,1 @@
+function e(e){let t=document.activeElement;t instanceof HTMLElement&&t.closest(e)&&t.blur()}export{e as t};

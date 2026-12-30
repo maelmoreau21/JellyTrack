@@ -1,4 +1,4 @@
-//! Yearly contribution heatmap query and bucketing for the dashboard.
+//! Queries over the whole history, whatever the selected period: plays per day, time per month.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -16,12 +16,13 @@ use crate::parity::heatmap_bucket_expr;
 
 use super::types::{DashboardYearlyHeatmap, HeatmapDayPoint};
 
+/// Plays per day, and seconds watched per `(year, month0)`.
 pub(super) async fn query_yearly_heatmap(
     db: &Database,
     filter: &DashboardFilter,
     now: DateTime<Tz>,
     excluded_lib_clause: &str,
-) -> StatsResult<DashboardYearlyHeatmap> {
+) -> StatsResult<(DashboardYearlyHeatmap, BTreeMap<(i32, u32), i64>)> {
     let tz = now.timezone();
     let mut heatmap_filter = filter.clone();
     "all".clone_into(&mut heatmap_filter.time_range);
@@ -46,7 +47,8 @@ pub(super) async fn query_yearly_heatmap(
                     WHEN m."type" IN ('Audio','Track','MusicAlbum') THEN 'Audio'
                     WHEN m."type" IN ('Book','AudioBook') THEN 'Book'
                     ELSE COALESCE(m."type", 'Unknown') END AS lib,
-               COUNT(*)
+               COUNT(*),
+               CAST(COALESCE(SUM(p."durationWatched"), 0) AS BIGINT)
         FROM "PlaybackHistory" p
         LEFT JOIN "Media" m ON m."id" = p."mediaId" AND m."serverId"=p."serverId"
         WHERE {}
@@ -59,10 +61,11 @@ pub(super) async fn query_yearly_heatmap(
     let mut heatmap_by_type: BTreeMap<String, HashMap<NaiveDate, i64>> = BTreeMap::new();
     let mut total_by_date: HashMap<NaiveDate, i64> = HashMap::new();
     let mut year_set: HashSet<i32> = HashSet::new();
+    let mut seconds_by_month = BTreeMap::new();
     let mut lib_type_set: HashSet<String> = HashSet::new();
 
     if let Ok(rows) = fetch_heatmap_rows(db, &sql, &cond.params).await {
-        for (dt_raw, lib, cnt) in rows {
+        for (dt_raw, lib, cnt, seconds) in rows {
             if dt_raw.len() < precision {
                 continue;
             }
@@ -77,6 +80,9 @@ pub(super) async fn query_yearly_heatmap(
             };
             let local_date = naive.and_utc().with_timezone(&tz).date_naive();
             year_set.insert(local_date.year());
+            *seconds_by_month
+                .entry((local_date.year(), local_date.month0()))
+                .or_insert(0) += seconds;
             if !lib_type_set.contains(&lib) {
                 lib_type_set.insert(lib.clone());
             }
@@ -107,11 +113,12 @@ pub(super) async fn query_yearly_heatmap(
         .map(|(lib, by_date)| (lib, to_day_points(by_date)))
         .collect();
 
-    Ok(DashboardYearlyHeatmap {
+    let heatmap = DashboardYearlyHeatmap {
         data_by_type,
         available_years,
         library_types,
-    })
+    };
+    Ok((heatmap, seconds_by_month))
 }
 
 fn to_day_points(by_date: HashMap<NaiveDate, i64>) -> Vec<HeatmapDayPoint> {
@@ -137,7 +144,7 @@ async fn fetch_heatmap_rows(
     db: &Database,
     sql: &str,
     params: &[SqlParam],
-) -> StatsResult<Vec<(String, String, i64)>> {
+) -> StatsResult<Vec<(String, String, i64, i64)>> {
     match db {
         Database::Sqlite(pool) => {
             let rows = bind_sqlite_query(sqlx::query(sqlx::AssertSqlSafe(sql)), params)
@@ -146,7 +153,14 @@ async fn fetch_heatmap_rows(
                 .map_err(|e| StatsError::sql("query yearly heatmap", e))?;
             Ok(rows
                 .into_iter()
-                .filter_map(|r| Some((r.try_get(0).ok()?, r.try_get(1).ok()?, r.try_get(2).ok()?)))
+                .filter_map(|r| {
+                    Some((
+                        r.try_get(0).ok()?,
+                        r.try_get(1).ok()?,
+                        r.try_get(2).ok()?,
+                        r.try_get(3).ok()?,
+                    ))
+                })
                 .collect())
         }
         Database::Postgres(pool) => {
@@ -156,7 +170,14 @@ async fn fetch_heatmap_rows(
                 .map_err(|e| StatsError::sql("query yearly heatmap", e))?;
             Ok(rows
                 .into_iter()
-                .filter_map(|r| Some((r.try_get(0).ok()?, r.try_get(1).ok()?, r.try_get(2).ok()?)))
+                .filter_map(|r| {
+                    Some((
+                        r.try_get(0).ok()?,
+                        r.try_get(1).ok()?,
+                        r.try_get(2).ok()?,
+                        r.try_get(3).ok()?,
+                    ))
+                })
                 .collect())
         }
     }

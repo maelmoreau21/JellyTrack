@@ -146,3 +146,10 @@ async fn backup_import_accepts_a_body_over_two_mebibytes() {
 
     server.stop().await;
 }
+
+/// The release workflow and the image tags read `VERSION`; the server reports the Cargo version.
+#[test]
+fn version_file_matches_the_package_version() {
+    let file = include_str!("../../../../VERSION");
+    assert_eq!(file.trim(), env!("CARGO_PKG_VERSION"));
+}

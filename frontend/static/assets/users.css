@@ -119,3 +119,14 @@ html:not(.dark) .users-table-card { border-color: rgb(15 23 42 / .11); backgroun
   .users-reference .users-button, .users-reference .users-filter { min-height: 40px; }
   .users-delete { width: 40px; height: 40px; }
 }
+@media (max-width: 639px) {
+  .users-reference > * + * { margin-top: 16px; }
+  .users-reference .users-filters { flex-wrap: wrap; overflow: visible; gap: 6px; }
+  .users-filter-label { flex-basis: 100%; }
+  .users-reference .users-actions { gap: 6px; }
+  .users-reference .users-actions .users-prune { flex: 1 0 100%; }
+  .users-reference .users-actions .users-button:not(.users-prune) { flex: 1; }
+  .users-reference .users-table td:nth-child(2) { white-space: normal; }
+  .users-identity, .users-profile-link { min-width: 0; }
+  .users-profile-link > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+}

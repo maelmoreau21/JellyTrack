@@ -37,103 +37,6 @@ jobs:
           path: scratch/frontend-sveltekit-settings-qa
           retention-days: 30
 
-  go-test-and-vet:
-    name: Go Tests & Vet (PostgreSQL ${{ matrix.postgres }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ['18', '19']
-
-    services:
-      postgres:
-        image: postgres:${{ matrix.postgres }}-alpine
-        env:
-          POSTGRES_USER: qa
-          POSTGRES_PASSWORD: qa-local-disposable
-          POSTGRES_DB: jellytrack_qa
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U qa"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-    env:
-      JELLYTRACK_TEST_POSTGRES_URL: postgresql://qa:qa-local-disposable@127.0.0.1:5432/jellytrack_qa?sslmode=disable
-      JELLYTRACK_MULTI_TEST_PG_URL: postgresql://qa:qa-local-disposable@127.0.0.1:5432/jellytrack_multi_test?sslmode=disable
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
-          cache: true
-
-      - name: Go Vet
-        run: go vet ./...
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Build frontend from its canonical sources
-        run: npm ci --prefix frontend && npm run build --prefix frontend
-
-      - name: Create isolated multi-server test database
-        run: docker exec ${{ job.services.postgres.id }} createdb -U qa jellytrack_multi_test
-
-      - name: Run Go tests
-        run: go test -v -race ./...
-
-      - name: Build Go binaries
-        run: |
-          go vet ./cmd/jellytrack
-          go build -v ./cmd/jellytrack
-
-  browser-security:
-    name: Account association and private Wrapped
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
-          cache: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Compile the frontend used by the browser security workflow
-        run: npm ci --prefix frontend && npm run build --prefix frontend
-      - name: Build disposable QA server
-        run: |
-          mkdir -p scratch/security-qa
-          go build -o scratch/security-qa/jellytrack ./cmd/jellytrack
-      - name: Install browser QA runtime
-        run: |
-          npm install --prefix "$RUNNER_TEMP/jellytrack-qa" --no-save playwright@1.66.1
-          "$RUNNER_TEMP/jellytrack-qa/node_modules/.bin/playwright" install --with-deps chromium
-      - name: Exercise two-server browser workflow
-        env:
-          NODE_PATH: ${{ runner.temp }}/jellytrack-qa/node_modules
-          QA_BINARY: ${{ github.workspace }}/scratch/security-qa/jellytrack
-          PYTHON: python3
-        run: node scripts/security-qa/browser.cjs
-      - name: Preserve visual QA outside Git
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: account-security-browser-qa
-          path: |
-            scratch/security-qa/*.png
-            scratch/security-qa/browser-results.json
-          retention-days: 30
-
   docker-build:
     name: Docker Build Verification
     runs-on: ubuntu-latest
@@ -163,11 +66,7 @@ jobs:
       JELLYTRACK_TEST_POSTGRES_CLASSICAL_URL: postgresql://postgres:qa-local-disposable@127.0.0.1:55434/postgres?sslmode=require
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.mod'
-          cache: true
-      - name: Start PostgreSQL 18 with ML-KEM and with classical-only TLS
+      - name: Start PostgreSQL with ML-KEM and with classical-only TLS
         run: |
           mkdir -p "$RUNNER_TEMP/pgtls"
           openssl req -new -x509 -days 1 -nodes -subj "/CN=localhost" \
@@ -185,11 +84,33 @@ jobs:
           done
           docker logs pgpq; docker logs pgclassic; exit 1
       - name: Strict mode negotiates ML-KEM and refuses the classical server
-        run: go test -count=1 -v -run 'PostQuantum|Classical' ./internal/database/
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          cargo test --manifest-path rust/Cargo.toml -p jellytrack-db postgres_tls -- --nocapture
 
   rust-test-and-lint:
-    name: Rust Format, Clippy, Tests & Release Build
+    name: Rust Format, Clippy, Tests & Release Build (PostgreSQL ${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['18', '19']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: qa-local-disposable
+          POSTGRES_DB: jellytrack_qa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U qa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      JELLYTRACK_TEST_POSTGRES_URL: postgresql://qa:qa-local-disposable@127.0.0.1:5432/jellytrack_qa?sslmode=disable
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -222,3 +143,23 @@ jobs:
 
       - name: Build Rust release binary
         run: cargo build --manifest-path rust/Cargo.toml --release -p jellytrack-cli
+
+      - name: Exercise the two-server browser workflow (account association, private Wrapped, backups)
+        if: matrix.postgres == '18'
+        env:
+          NODE_PATH: ${{ github.workspace }}/frontend/node_modules
+          QA_BINARY: ${{ github.workspace }}/rust/target/release/jellytrack
+          PYTHON: python3
+        run: |
+          (cd frontend && npx playwright install --with-deps chromium)
+          node scripts/security-qa/browser.cjs
+
+      - name: Preserve visual QA outside Git
+        if: always() && matrix.postgres == '18'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: account-security-browser-qa
+          path: |
+            scratch/security-qa/*.png
+            scratch/security-qa/browser-results.json
+          retention-days: 30

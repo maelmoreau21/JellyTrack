@@ -18,8 +18,8 @@ Groupes acceptés : `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`.
 | --- | --- |
 | Navigateur → JellyTrack | HTTPS natif (`TLS_CERT_FILE`/`TLS_KEY_FILE`) ou reverse proxy (voir plus bas) |
 | Plugin Jellyfin → JellyTrack | Plugin en TLS 1.3 uniquement ; le serveur refuse les groupes classiques |
-| JellyTrack → Jellyfin, OIDC, Discord | `internal/security/pqtls.go`, vérifié après chaque poignée de main |
-| JellyTrack → PostgreSQL distant | `internal/database/postgres_tls.go` |
+| JellyTrack → Jellyfin, OIDC, Discord | Fournisseur TLS du processus, installé au démarrage par `jellytrack-cli` |
+| JellyTrack → PostgreSQL distant | `jellytrack-db/src/postgres_tls.rs`, au démarrage (voir plus bas) |
 
 Le chiffrement symétrique (AES-256-GCM des sauvegardes, suites TLS 1.3) et les
 hachages (bcrypt, scrypt, HMAC-SHA-256) résistent déjà à l'ordinateur
@@ -59,6 +59,11 @@ ssl_groups = 'X25519MLKEM768:X25519'
 Avec `sslmode=prefer` (défaut) ou `disable`, la connexion peut être en clair :
 acceptable seulement sur le réseau Docker interne. Un avertissement est
 journalisé au démarrage.
+
+JellyTrack vérifie, avant d'ouvrir la base, que le serveur accepte une
+poignée de main limitée à ML-KEM, et refuse de démarrer sinon. Les connexions
+suivantes proposent ML-KEM en premier, mais `sqlx` ne permet pas de contrôler le
+groupe retenu : gardez `X25519MLKEM768` en tête de `ssl_groups`.
 
 ## Plugin Jellyfin
 

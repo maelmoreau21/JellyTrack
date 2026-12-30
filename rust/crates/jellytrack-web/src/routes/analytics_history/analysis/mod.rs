@@ -1,6 +1,4 @@
 //! Dashboard, deep stats, granular stats, media analysis, and network stats HTTP handlers.
-//!
-//! Mirrors Go's `internal/api/analysis_handlers.go` and `catalogue_deep_parity.go`.
 
 mod media_analysis;
 

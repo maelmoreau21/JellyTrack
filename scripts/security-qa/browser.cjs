@@ -1,4 +1,4 @@
-// Run after building scratch/security-qa/jellytrack.exe (or set QA_BINARY).
+// Run after `cargo build --manifest-path rust/Cargo.toml --release` (or set QA_BINARY).
 // Uses only disposable SQLite data, local Jellyfin mocks and fixture secrets.
 const { chromium } = require('playwright');
 const http = require('http'), net = require('net'), fs = require('fs'), os = require('os'), path = require('path');
@@ -33,7 +33,7 @@ function seed(script, ...args) { execFileSync(process.env.PYTHON || 'python', ['
   const probe = net.createServer(); await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve)); const port = probe.address().port; await new Promise(resolve => probe.close(resolve));
   const base = 'http://localhost:' + port;
   const log = fs.openSync(path.join(work, 'server.log'), 'w');
-  const child = spawn(process.env.QA_BINARY || path.join(root, 'scratch/security-qa/jellytrack.exe'), [], { cwd: root, windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, DATABASE_DRIVER: 'sqlite', DATABASE_PATH: path.join(work, 'qa.db'), DATABASE_URL: '', PORT: String(port), JELLYTRACK_PORT: String(port), JELLYTRACK_SECRET: 'fixture-session-secret-0123456789abcdef', JELLYTRACK_LOCAL_ADMIN_USER: 'qa-admin', JELLYTRACK_LOCAL_ADMIN_PASSWORD: 'Fixture-admin-password-42!', JELLYFIN_URL: first.url, JELLYFIN_API_KEY: 'fixture-key', JELLYFIN_SERVER_ID: 'qa1', JELLYFIN_AUTH_ENABLED: 'true', LDAP_SSO_ONLY: 'false', OIDC_ENABLED: 'false', OIDC_AUTO_REDIRECT: 'false', ENABLE_PPROF: 'true', JELLYTRACK_URL: base, AUTH_URL: base, BACKUP_DIR: work, BACKUP_ENCRYPTION_KEY: 'KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=' } });
+  const child = spawn(process.env.QA_BINARY || path.join(root, 'rust/target/release/jellytrack' + (process.platform === 'win32' ? '.exe' : '')), [], { cwd: root, windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, DATABASE_DRIVER: 'sqlite', DATABASE_PATH: path.join(work, 'qa.db'), DATABASE_URL: '', PORT: String(port), JELLYTRACK_PORT: String(port), JELLYTRACK_SECRET: 'fixture-session-secret-0123456789abcdef', JELLYTRACK_LOCAL_ADMIN_USER: 'qa-admin', JELLYTRACK_LOCAL_ADMIN_PASSWORD: 'Fixture-admin-password-42!', JELLYFIN_URL: first.url, JELLYFIN_API_KEY: 'fixture-key', JELLYFIN_SERVER_ID: 'qa1', JELLYFIN_AUTH_ENABLED: 'true', LDAP_SSO_ONLY: 'false', OIDC_ENABLED: 'false', OIDC_AUTO_REDIRECT: 'false', ENABLE_PPROF: 'true', JELLYTRACK_URL: base, AUTH_URL: base, BACKUP_DIR: work, BACKUP_ENCRYPTION_KEY: 'KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=' } });
   let browser;
   try {
     for (let i = 0; i < 100; i++) { try { if ((await fetch(base + '/api/health')).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 100)); }
@@ -54,7 +54,7 @@ function seed(script, ...args) { execFileSync(process.env.PYTHON || 'python', ['
     const code = await pages[1].locator('output').textContent(); await pages[0].locator('form input').fill(code); await pages[0].getByRole('button', { name: 'Associer mon compte', exact: true }).click(); await pages[0].getByRole('status').filter({ hasText: 'Compte associé' }).waitFor();
     check('voluntary association renders both servers', (await pages[0].textContent('main')).includes('Two'));
     const data = await contexts[0].request.get('/api/me/wrapped?year=2025&servers=all').then(response => response.json()); check('combined Wrapped contains only owned playback', data.totalSeconds === 5400 && data.totalPlays === 2 && data.topMovies.length === 2);
-    for (const url of ['/api/dashboard?servers=all', '/api/newsletter', '/api/settings', '/debug/pprof/heap']) check('ordinary account denied ' + url, (await contexts[0].request.get(url)).status() === 403);
+    for (const url of ['/api/dashboard?servers=all', '/api/newsletter', '/api/settings']) check('ordinary account denied ' + url, (await contexts[0].request.get(url)).status() === 403);
     const before = avatarHits; check('foreign-server avatar denied', (await contexts[0].request.get('/api/jellyfin/user-image?serverId=qa2&userId=same')).status() === 404); check('denied avatar has no provider call', avatarHits === before);
     await pages[0].screenshot({ path: path.join(output, 'accounts-desktop.png') }); await pages[0].setViewportSize({ width: 390, height: 844 }); await pages[0].reload(); await pages[0].getByRole('button', { name: 'Associer mon compte', exact: true }).waitFor(); await pages[0].screenshot({ path: path.join(output, 'accounts-mobile.png') }); check('accounts fit mobile viewport', await pages[0].evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await pages[0].goto('/wrapped/me?combined=1&year=2025'); await pages[0].waitForSelector('.wrapped-recovery'); await pages[0].screenshot({ path: path.join(output, 'wrapped-mobile.png') }); check('Wrapped fits mobile viewport', await pages[0].evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -65,14 +65,23 @@ function seed(script, ...args) { execFileSync(process.env.PYTHON || 'python', ['
     const admin = await browser.newContext({ baseURL: base, locale: 'fr-FR' });
     const login = await admin.request.post('/api/auth/login', { headers: { Origin: base }, data: { username: 'qa-admin', password: 'Fixture-admin-password-42!' } });
     const identity = await login.json(); if (!login.ok() || identity.role !== 'super_admin') console.error({ status: login.status(), role: identity.role, error: identity.error }); check('local administrator remains global', login.ok() && identity.role === 'super_admin');
-    check('authorized administrator can use pprof', (await admin.request.get('/debug/pprof/heap?debug=1')).status() === 200);
     const adminPage = await admin.newPage(); adminPage.on('pageerror', error => errors.push(error.message));
     const live = adminPage.waitForResponse(response => response.url().includes('/api/dashboard/live'));
     await adminPage.goto('/'); check('administrator dashboard uses authenticated SSE', (await live).status() === 200);
     const encrypted = await admin.request.post('/api/backup/export/full', { headers: { Origin: base, 'X-CSRF-Token': identity.csrfToken } });
     const archive = await encrypted.body(); check('complete API export is encrypted', encrypted.ok() && archive.subarray(0, 20).toString() === 'JELLYTRACK-BACKUP-2\n' && !archive.includes(Buffer.from('fixture-key')));
     adminPage.on('dialog', dialog => dialog.accept());
-    await adminPage.goto('/settings/dataBackups'); await adminPage.locator('form[data-form=import] input[type=file]').setInputFiles({ name: 'restore.jtb', mimeType: 'application/octet-stream', buffer: archive });
+    await adminPage.goto('/settings/dataBackups');
+    const importer = adminPage.locator('.settings-history-import'); await importer.locator('select').selectOption('qa1');
+    const plays = [['2024-05-01 20:00:00', 'same', 'same-film', 'Movie', 'Film', 'DirectPlay', 'Web', 'Firefox', '1800'], ['2024-05-02 20:00:00', 'gone', 'same-film', 'Movie', 'Film', 'DirectPlay', 'Web', 'Firefox', '1800']];
+    await importer.locator('input[type=file]').setInputFiles({ name: 'PlaybackReportingBackup.tsv', mimeType: 'text/plain', buffer: Buffer.from(plays.map(row => row.join('\t')).join('\n')) });
+    await importer.locator('button[type=submit]').click(); await importer.locator('[data-count=toImport]').waitFor();
+    check('history import is previewed first', await importer.locator('[data-count=toImport] strong').textContent() === '1' && await importer.locator('[data-count=unknownUsers] strong').textContent() === '1');
+    await importer.scrollIntoViewIfNeeded(); await importer.screenshot({ path: path.join(output, 'history-import-desktop.png') });
+    await adminPage.setViewportSize({ width: 390, height: 844 }); await adminPage.waitForTimeout(500); await importer.screenshot({ path: path.join(output, 'history-import-mobile.png') }); check('history import fits mobile viewport', await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await adminPage.setViewportSize({ width: 1280, height: 720 });
+    await importer.locator('[data-action=import-history]').click(); await importer.locator('.settings-message.success').waitFor();
+    const imported = await admin.request.get('/api/history?days=all').then(response => response.json()); check('imported history is listed', imported.items.some(item => item.startedAt?.startsWith('2024-05-01')));
+    await adminPage.locator('form[data-form=import] input[type=file]').setInputFiles({ name: 'restore.jtb', mimeType: 'application/octet-stream', buffer: archive });
     const restored = adminPage.waitForResponse(response => response.url().endsWith('/api/backup/import'));
     await adminPage.locator('form[data-form=import] button[type=submit]').click(); check('encrypted archive can be imported from the UI', (await restored).status() === 200);
     check('restoration revokes old sessions', (await contexts[0].request.get('/api/me/accounts')).status() === 401);

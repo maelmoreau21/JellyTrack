@@ -1,6 +1,6 @@
 //! Incremental and full Jellyfin catalog synchronization (`Server`, `User`, `Media`).
 //!
-//! Mirrors Go's `internal/jellyfin/sync.go` across both SQLite and PostgreSQL.
+//! The same steps run on SQLite and PostgreSQL.
 
 mod persist;
 mod server_guard;

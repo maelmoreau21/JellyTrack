@@ -1,6 +1,4 @@
 //! Popular rankings (`GET /api/media/popular`) and artist detail (`GET /api/media/artist/{name}`).
-//!
-//! Mirrors Go's `recoveredMediaPopular` and `recoveredMediaArtist`.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

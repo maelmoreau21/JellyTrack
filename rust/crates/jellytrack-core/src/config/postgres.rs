@@ -2,8 +2,6 @@
 
 use std::net::Ipv6Addr;
 
-use url::Url;
-
 use crate::config::{DEFAULT_DATABASE_PATH, DatabaseDriver, first_non_empty};
 use crate::error::ConfigError;
 
@@ -142,7 +140,8 @@ where
     .is_empty()
 }
 
-/// Splits a `host:port` or `[ipv6]:port` string similarly to Go's `net.SplitHostPort`.
+/// Splits a `host:port` or `[ipv6]:port` string; `None` without a port or for a
+/// bare IPv6 address.
 fn split_host_port(hostport: &str) -> Option<(&str, &str)> {
     if let Some(rest) = hostport.strip_prefix('[') {
         let (host, after) = rest.split_once(']')?;
@@ -174,25 +173,19 @@ fn build_postgres_url(
     } else {
         format!("{formatted_host}:{port}")
     };
-    let path = format!("/{}", db_name.trim_start_matches('/'));
-    let base = format!("postgres://{authority}{path}?sslmode={ssl_mode}");
-    if let Ok(mut parsed) = Url::parse(&base) {
-        let _ = parsed.set_username(user);
-        if !pass.is_empty() {
-            let _ = parsed.set_password(Some(pass));
-        }
-        return parsed.into();
-    }
-    let encoded_user = percent_encode_userinfo(user);
-    if pass.is_empty() {
-        format!("postgres://{encoded_user}@{authority}{path}?sslmode={ssl_mode}")
+    // Every byte outside the unreserved set is escaped, `%` included: a password that
+    // contains `%40` must not come back as `@`.
+    let user = percent_encode(user);
+    let password = if pass.is_empty() {
+        String::new()
     } else {
-        let encoded_pass = percent_encode_userinfo(pass);
-        format!("postgres://{encoded_user}:{encoded_pass}@{authority}{path}?sslmode={ssl_mode}")
-    }
+        format!(":{}", percent_encode(pass))
+    };
+    let db_name = percent_encode(db_name.trim_start_matches('/'));
+    format!("postgres://{user}{password}@{authority}/{db_name}?sslmode={ssl_mode}")
 }
 
-fn percent_encode_userinfo(input: &str) -> String {
+fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {

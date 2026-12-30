@@ -2,7 +2,6 @@
 //!
 //! Single source of truth used by both `routes::analytics_history` and
 //! `routes::users` (`/api/wrapped/{id}`, `/api/me/wrapped`).
-//! Mirrors Go's `internal/api/analytics_recovery.go` and `personal_accounts.go`.
 
 mod aggregate;
 
@@ -157,8 +156,6 @@ pub async fn personal_wrapped_available<S: BuildHasher>(
 }
 
 /// Computes single-account Wrapped statistics with fresh library access checks.
-///
-/// Mirrors Go's `Handler.recoveredWrapped`.
 pub async fn recovered_wrapped<S: BuildHasher>(
     state: &AppState,
     principal: Option<&Principal>,
@@ -200,8 +197,6 @@ pub async fn recovered_wrapped<S: BuildHasher>(
 }
 
 /// Computes Wrapped statistics over one or more linked accounts scoped by `scope`.
-///
-/// Mirrors Go's `Handler.wrappedAccounts`.
 pub async fn wrapped_accounts<S: BuildHasher>(
     state: &AppState,
     query: &HashMap<String, String, S>,

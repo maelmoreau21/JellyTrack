@@ -5,7 +5,7 @@
 //! - `GET /api/users/{id}` (self/admin resolution, UUID aliases, ambiguous 409,
 //!   profile stats/activity30d/charts/history filtering/export/telemetry enrichment)
 //! - Pure unit tests for `aggregate_profile_sessions`, `mark_profile_reconnections`,
-//!   and tie-breaking parity.
+//!   and tie-breaking rules.
 
 #[path = "support/users.rs"]
 mod support;
@@ -212,7 +212,7 @@ fn profile_separates_cards_and_charts_and_uses_cumulative_completion() {
 }
 
 #[test]
-fn profile_reconnections_and_favorite_ties_match_go() {
+fn profile_reconnections_and_favorite_ties_keep_the_first_session() {
     let mk = |id: &str, user: &str, server: &str, media: &str, started: &str, ended: Value| {
         let mut m = Map::new();
         m.insert("id".to_owned(), Value::String(id.to_owned()));

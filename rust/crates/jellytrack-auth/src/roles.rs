@@ -1,6 +1,4 @@
 //! Authenticated principal representation, role checks, and global admin grants.
-//!
-//! Mirrors Go's `Principal`, `roles.go`, and `oidcAdminAllowed` / `globalIdentityAllowed`.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +6,8 @@ use crate::identity::{eq_fold, same_jellyfin_id};
 
 /// Current authenticated session principal.
 ///
-/// JSON field names match Go's `auth.Principal` (`camelCase` with `omitempty`).
+/// This JSON is stored in `"AuthSession"."identity"` and answered by `/api/auth/me`:
+/// sessions opened by earlier versions rely on the same field names.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Principal {
@@ -72,7 +71,7 @@ impl Principal {
     }
     /// Returns `true` if the principal holds global JellyTrack administration privileges.
     ///
-    /// Matches Go's `Principal.IsAdmin`: `"super_admin"` is always global admin,
+    /// `"super_admin"` is always global admin,
     /// while legacy `"admin"` is global only for a local session.
     pub fn is_admin(&self) -> bool {
         self.role == "super_admin" || (self.role == "admin" && self.is_local_session())
@@ -128,7 +127,8 @@ pub struct ResolvedOidcConfig {
 /// Checks whether a session's recorded OIDC global-admin grant is still valid under
 /// the active OIDC configuration.
 ///
-/// Changing the configured admin group or issuer immediately revokes the grant.
+/// Changing the configured admin group or issuer immediately revokes the grant. A trailing
+/// slash is not a change: discovery accepts the issuer with or without it.
 pub fn oidc_admin_allowed(principal: &Principal, cfg: &ResolvedOidcConfig) -> bool {
     if principal.auth_method != "oidc"
         || principal.oidc_admin_group.is_empty()
@@ -140,7 +140,7 @@ pub fn oidc_admin_allowed(principal: &Principal, cfg: &ResolvedOidcConfig) -> bo
     cfg.enabled
         && !cfg.admin_group.is_empty()
         && eq_fold(&principal.oidc_admin_group, &cfg.admin_group)
-        && principal.oidc_issuer == cfg.issuer
+        && principal.oidc_issuer.trim_end_matches('/') == cfg.issuer.trim_end_matches('/')
 }
 
 #[derive(Deserialize)]
@@ -174,7 +174,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::Principal;
+    use super::{Principal, ResolvedOidcConfig, oidc_admin_allowed};
 
     #[test]
     fn admin_role_is_global_only_for_local_sessions() {
@@ -187,6 +187,31 @@ mod tests {
         }
         for remote in ["jellyfin", "oidc", "emby", "plex", "unknown"] {
             assert!(!admin(remote).is_admin(), "{remote}");
+        }
+    }
+
+    #[test]
+    fn a_trailing_slash_in_the_issuer_does_not_revoke_an_administrator() {
+        let principal = Principal {
+            auth_method: "oidc".to_owned(),
+            oidc_issuer: "https://sso.example/application/o/jellytrack/".to_owned(),
+            oidc_subject: "42".to_owned(),
+            oidc_admin_group: "admins".to_owned(),
+            ..Principal::new("alice", "super_admin")
+        };
+        for (issuer, allowed) in [
+            ("https://sso.example/application/o/jellytrack/", true),
+            ("https://sso.example/application/o/jellytrack", true),
+            ("https://sso.example/application/o/other/", false),
+            ("", false),
+        ] {
+            let config = ResolvedOidcConfig {
+                enabled: true,
+                issuer: issuer.to_owned(),
+                admin_group: "admins".to_owned(),
+                ..ResolvedOidcConfig::default()
+            };
+            assert_eq!(oidc_admin_allowed(&principal, &config), allowed, "{issuer}");
         }
     }
 }

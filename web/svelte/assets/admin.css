@@ -865,7 +865,7 @@
   }
 }
 
-/* Main administration hierarchy and table states. Scoped away from Go extras. */
+/* Main administration hierarchy and table states. Scoped away from the other pages. */
 .admin-recovery.ar-cleanup-page { max-width:1088px; }
 .ar-cleanup-page > .ar-header .ar-header-icon { display:none; }
 .admin-recovery .ar-visually-hidden { position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0; }
@@ -938,6 +938,7 @@
 .ar-health-page > .ar-tabs [data-ar-tab='health:cleanup'] svg { color:var(--primary); }
 .ar-health-page > .ar-tabs [data-ar-tab='health:security'] svg { color:#34d399; }
 .ar-health-page > .ar-tabs [data-ar-tab='health:security'] .ar-badge { background:var(--destructive);color:var(--destructive-foreground,#fff);border-radius:999px; }
+.ar-health-page > .ar-tabs [data-ar-tab='health:security'] .ar-badge.ar-amber { background:#f59e0b;color:#1c1917; }
 .ar-health-page > .ar-tabs [data-ar-tab='health:logs'] svg { color:#38bdf8; }
 .ar-health-page .ar-section > h2 svg { color:var(--primary); }
 
@@ -948,3 +949,4 @@
 .ar-compare .ar-panel > header h2 { font-size:16px;line-height:16px; }
 .ar-compare .ar-panel > header p { font-size:14px;line-height:20px; }
 .ar-compare .ar-scope svg { width:14px;height:14px;flex-shrink:0;color:var(--primary); }
+@media(max-width:639px){:is(.ar-tabs,.ar-type-filters,.ar-scope) button{min-height:40px}}

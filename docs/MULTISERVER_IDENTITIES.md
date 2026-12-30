@@ -6,7 +6,7 @@ Une session reste attachée à un seul compte Jellyfin et à son serveur. Une as
 
 | Rôle | Périmètre |
 | --- | --- |
-| `user` | Son profil, son historique et les bibliothèques de son compte courant ; Wrapped des comptes explicitement associés. |
+| `user` | Son profil, son historique et les bibliothèques de son compte courant ; Wrapped des comptes explicitement associés. Récapitulatif mensuel (newsletter) si l'administrateur l'ouvre. |
 | `server_admin` | Même identité courante ; observation et synchronisation de son propre serveur via `/api/me/server`, avec vérification de la politique Jellyfin actuelle. |
 | `super_admin` | Administration globale, paramètres, sauvegardes, dashboard et newsletter globaux. |
 
@@ -81,7 +81,6 @@ La commande refuse d'écraser un fichier existant. La restauration d'une copie S
 
 ## Diagnostics et performances
 
-- Pprof est désactivé par défaut ; tous ses chemins exigent un administrateur global lorsqu'il est activé.
 - Les clients Jellyfin ne suivent plus les redirections. Le transport vérifie les IP réellement résolues puis compose la connexion vers l'IP contrôlée, en conservant les destinations LAN légitimes.
 - Les en-têtes de proxy n'influencent les origines et les redirections OIDC que si le pair réseau appartient aux CIDR explicitement autorisés.
 - Les images sont autorisées avant le proxy, bornées à 16 Mio, limitées aux formats raster et servies avec un cache privé. Les en-têtes et cookies arbitraires de Jellyfin ne sont pas retransmis.
@@ -92,11 +91,10 @@ La commande refuse d'écraser un fichier existant. La restauration d'une copie S
 ## Contrôles reproductibles
 
 ```powershell
-go test ./...
-go vet ./...
-go test ./internal/stats -run '^$' -bench BenchmarkDashboardLargeHistory -benchmem -benchtime=1x
+cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --manifest-path rust/Cargo.toml --workspace
 ```
 
-`go test -race ./...` nécessite CGO et un compilateur C. Les tests PostgreSQL utilisent `JELLYTRACK_TEST_POSTGRES_URL` pointant vers une instance locale de test ; chaque test crée puis supprime uniquement son schéma isolé. Le CI inclut ce service et conserve les résultats visuels comme artefacts, au lieu d'ajouter de nouvelles captures dans Git.
+Les tests PostgreSQL utilisent `JELLYTRACK_TEST_POSTGRES_URL` pointant vers une instance locale de test ; chaque test crée puis supprime uniquement son schéma isolé. Le CI inclut ce service et conserve les résultats visuels comme artefacts, au lieu d'ajouter de nouvelles captures dans Git.
 
 Le script `scripts/security-qa/browser.cjs` vérifie le parcours réel du navigateur avec deux serveurs simulés et une base jetable. Il n'utilise aucun compte de production. Ces contrôles ne remplacent pas un test de lecture Jellyfin, une validation réelle du fournisseur OIDC ou un pentest de l'installation.
